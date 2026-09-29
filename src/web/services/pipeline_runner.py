@@ -16,6 +16,7 @@ from src.catalog_sync import sync_user_jobs
 from src.db import get_jobs_by_status, init_db, save_pipeline_run
 from src.enrich import enrich_jobs
 from src.matcher import match_all
+from src.posting_age import reject_stale_postings
 from src.tailor import TailorSkipped, tailor_cv
 from src.tenant import resolve_user_id, set_tenant_user_id
 
@@ -158,6 +159,9 @@ def _run_stage(stage: str, user_id: int) -> None:
         from src.ats import parse_match_details, should_queue
 
         gen_limit = cfg.get("pipeline", {}).get("generate_limit", 50)
+        aged = reject_stale_postings(user_id=user_id)
+        if aged["rejected"]:
+            _log(user_id, f"  Rejected {aged['rejected']} postings open longer than the age limit")
         pipeline = cfg.get("pipeline", {})
         threshold = cfg["match_threshold"]
         role_fit_min = int(pipeline.get("role_fit_min", 15))

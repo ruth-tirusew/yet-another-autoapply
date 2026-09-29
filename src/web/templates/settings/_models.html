@@ -54,6 +54,19 @@
       {% endif %}
     </select>
   </div>
+  <div>
+    <label class="block text-sm font-medium mb-1">Profile grading model</label>
+    <select name="grading_model" class="w-full border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 rounded-lg px-3 py-2 text-sm">
+      <option value="" {% if not models.grading_model %}selected{% endif %}>Same as quality model</option>
+      {% for m in available_models %}
+      <option value="{{ m }}" {% if m == models.grading_model %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+      {% if models.grading_model and models.grading_model not in available_models %}
+      <option value="{{ models.grading_model }}" selected>{{ models.grading_model }}</option>
+      {% endif %}
+    </select>
+    <p class="text-xs text-stone-500 dark:text-stone-400 mt-1">Scores your CV against a long rubric on upload. Small models give inconsistent grades; a larger one is worth the wait here.</p>
+  </div>
   <div id="embedding-model-field" class="{% if models.provider != 'ollama' %}hidden{% endif %}">
     <label class="block text-sm font-medium mb-1">Embedding model</label>
     <select name="embedding_model" class="w-full border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 rounded-lg px-3 py-2 text-sm">

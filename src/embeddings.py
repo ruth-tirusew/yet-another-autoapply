@@ -94,8 +94,10 @@ def embed_catalog_jobs(limit: int = 200, *, scan_limit: int | None = None) -> in
         try:
             embed_with_cache(OWNER_REQUIREMENT, items)
         except EmbeddingUnavailable as e:
-            print(f"  [embed] job {job['id']}: {e}")
-            continue
+            # The backend is the same for every remaining job, so retrying
+            # each one just repeats the failure.
+            print(f"  [embed] backend unavailable, stopping: {e}")
+            break
         update_catalog_job(job["id"], embed_content_hash=current_hash)
         embedded += 1
 

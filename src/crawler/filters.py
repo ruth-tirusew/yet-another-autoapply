@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from src.crawler.posted_date import normalize_posted_date
 from src.crawler.location import (
     ParsedLocation,
     candidate_matches_location,
@@ -149,6 +150,11 @@ def normalize_job(
         return None
     if not should_ingest_job(location, description):
         return None
+    posted = normalize_posted_date(date_posted)
+    # Only a company's own board reports when the company posted the job. A
+    # re-listing board's date is when *it* listed the job, so it only proves
+    # the posting was open by then: keep it as a first_seen lower bound.
+    native = source_tier == "native"
     return {
         "source": source,
         "source_id": source_id,
@@ -157,7 +163,9 @@ def normalize_job(
         "location": location or "Worldwide Remote",
         "salary": salary,
         "tags": tags,
-        "date_posted": date_posted,
+        "date_posted": posted if native else "",
+        "date_posted_source": "ats_api" if native and posted else "",
+        "first_seen": "" if native else posted,
         "url": url,
         "description": description,
         "source_tier": source_tier,

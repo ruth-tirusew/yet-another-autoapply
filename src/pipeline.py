@@ -10,6 +10,7 @@ from src.crawler.orchestrator import crawl_all
 from src.db import get_jobs_by_status, init_db
 from src.enrich import enrich_jobs
 from src.matcher import match_all
+from src.posting_age import reject_stale_postings
 from src.tailor import TailorSkipped, tailor_cv
 
 
@@ -88,6 +89,7 @@ def run_user_stages(
         from src.cover_letter import CoverLetterSkipped, generate_cover_letter
 
         gen_limit = cfg.get("pipeline", {}).get("generate_limit", 50)
+        reject_stale_postings(user_id=user_id)
         pipeline = cfg.get("pipeline", {})
         threshold = cfg["match_threshold"]
         role_fit_min = int(pipeline.get("role_fit_min", 15))

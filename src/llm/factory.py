@@ -19,10 +19,11 @@ def _resolve_user_id(user_id: int | None = None) -> int:
     return 1
 
 
-def get_provider(user_id: int | None = None):
+def get_provider(user_id: int | None = None, *, provider_name: str | None = None):
+    """Provider for the tenant; ``provider_name`` overrides ``llm_provider`` (e.g. for embeddings)."""
     uid = _resolve_user_id(user_id)
     cfg = get_merged_config(uid)
-    provider_name = cfg.get("llm_provider", "ollama")
+    provider_name = provider_name or cfg.get("llm_provider", "ollama")
 
     if provider_name == "groq":
         key = get_llm_api_key(uid, "groq")

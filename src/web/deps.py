@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from src.crawler.posted_date import parse_posted_date
 from src.db import count_jobs_by_status
 from src.web.services.profile_context import get_profile_summary
 from src.web.services.ui_helpers import (
@@ -32,6 +33,7 @@ templates.env.globals["stage_label"] = stage_label
 templates.env.globals["status_badge_classes"] = status_badge_classes
 templates.env.globals["status_count_classes"] = status_count_classes
 templates.env.globals["pipeline_stages"] = pipeline_stages
+templates.env.globals["parse_posted_date"] = parse_posted_date
 templates.env.globals["pipeline_health"] = pipeline_health
 templates.env.globals["recent_activity"] = recent_activity
 templates.env.globals["parse_apply_result"] = parse_apply_result

@@ -13,10 +13,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from src.catalog_db import get_catalog_url_hashes, touch_catalog_last_seen
+from src.catalog_db import get_catalog_url_hashes, lower_catalog_first_seen, touch_catalog_last_seen
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, normalize_job
 from src.crawler.http import get
+from src.crawler.posted_date import normalize_posted_date
 from src.db import url_hash
 
 DEFAULT_BASE_URL = "https://feashliaa.github.io/job-board-data/data/chunks"
@@ -62,6 +63,7 @@ class JobBoardAggregatorAdapter(BaseAdapter):
         # never reaches upsert_job and its last_seen would otherwise freeze
         # at whenever it was first crawled — see touch_catalog_last_seen.
         still_listed_hashes: set[str] = set()
+        first_seen_by_hash: dict[str, str] = {}
 
         try:
             manifest = get(f"{base_url}/jobs_manifest.json", timeout=30).json()
@@ -106,6 +108,8 @@ class JobBoardAggregatorAdapter(BaseAdapter):
                 if skip_existing and uh in existing_hashes:
                     skipped_existing += 1
                     still_listed_hashes.add(uh)
+                    if job.get("first_seen"):
+                        first_seen_by_hash[uh] = job["first_seen"]
                     continue
                 if url in seen:
                     continue
@@ -118,6 +122,8 @@ class JobBoardAggregatorAdapter(BaseAdapter):
 
         if still_listed_hashes:
             touch_catalog_last_seen(list(still_listed_hashes))
+        if first_seen_by_hash:
+            lower_catalog_first_seen(first_seen_by_hash)
 
         suffix = f", {skipped_existing} already in DB" if skipped_existing else ""
         print(f"  {label}: {len(jobs)} new (from {len(selected)}/{len(chunks)} chunks{suffix})")
@@ -155,7 +161,7 @@ class JobBoardAggregatorAdapter(BaseAdapter):
         url = str(item.get("url") or "").strip()
         source_id = url.rsplit("/", 1)[-1] if url else ""
 
-        return normalize_job(
+        job = normalize_job(
             source=label,
             title=title,
             company=company,
@@ -163,7 +169,14 @@ class JobBoardAggregatorAdapter(BaseAdapter):
             location=location or "Remote",
             salary=salary_str,
             tags=tags,
-            date_posted=str(item.get("scraped_at") or ""),
+            # The aggregator only records when it scraped the job, never when
+            # the site posted it; enrichment fills the real date from the page.
+            date_posted="",
             description="",
             source_id=source_id,
         )
+        if job:
+            # Not a posting date: when the aggregator first listed the job.
+            # Used only as a lower bound on how long it has been open.
+            job["first_seen"] = normalize_posted_date(item.get("first_seen"))
+        return job

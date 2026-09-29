@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from unittest import mock
 
+from src import embeddings
 from src.matching.models import Requirement, ResumeChunk
 from src.matching.retrieval import LexicalIndex, Retriever
-from src.matching.vectors import EmbeddingUnavailable
+from src.matching.vectors import EmbeddingUnavailable, embed_texts
 from tests.helpers import TempDBTestCase
 
 CHUNKS = [
@@ -133,3 +134,29 @@ class VectorRetrieverTests(TempDBTestCase):
         self.assertEqual(retriever.backend, "lexical")
         self.assertIn("embeddings", retriever.warning)
         self.assertEqual(retrieved["r1"][0][0].id, "work-0")
+
+
+class EmbeddingProviderRoutingTests(TempDBTestCase):
+    def test_embed_texts_uses_the_embedding_provider_not_the_llm_provider(self):
+        provider = mock.Mock()
+        provider.embed.return_value = [[0.1, 0.2]]
+        with mock.patch(
+            "src.matching.vectors.embedding_settings", return_value=("ollama", "mxbai-embed-large")
+        ), mock.patch("src.matching.vectors.get_provider", return_value=provider) as get_provider:
+            embed_texts(["hello"], user_id=1)
+        get_provider.assert_called_once_with(1, provider_name="ollama")
+        provider.embed.assert_called_once()
+
+    def test_embed_catalog_jobs_stops_at_the_first_backend_failure(self):
+        rows = [
+            {"id": i, "title": "T", "company": "C", "description_short": "- Python\n- SQL",
+             "description_full": "", "embed_content_hash": None}
+            for i in range(3)
+        ]
+        conn = mock.MagicMock()
+        conn.__enter__.return_value.execute.return_value.fetchall.return_value = rows
+        with mock.patch.object(embeddings, "connect", return_value=conn), mock.patch.object(
+            embeddings, "embed_with_cache", side_effect=EmbeddingUnavailable("down")
+        ) as embed:
+            self.assertEqual(embeddings.embed_catalog_jobs(limit=10), 0)
+        self.assertEqual(embed.call_count, 1)

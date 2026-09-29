@@ -40,12 +40,15 @@
           {% if c.origin == 'auto' %}
           <span title="Added automatically because its jobs kept scoring well. Pin it to keep it permanently, or remove it to stop it coming back."
                 class="text-xs px-1.5 py-0.5 rounded ml-1 bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-400 border border-blue-100 dark:border-blue-900">Auto</span>
+          {% elif c.origin == 'discovered' %}
+          <span title="Found through aggregator jobs that link to this company's board, and crawled directly. Dropped when it stops posting relevant jobs; pin it to keep it, or remove it to stop it coming back."
+                class="text-xs px-1.5 py-0.5 rounded ml-1 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900">Discovered</span>
           {% else %}
           <span class="text-xs px-1.5 py-0.5 rounded ml-1 bg-stone-100 dark:bg-stone-800 text-stone-500 border border-stone-200 dark:border-stone-700">Manual</span>
           {% endif %}
         </div>
         <div class="flex items-center gap-2">
-          {% if c.origin == 'auto' %}
+          {% if c.origin in ('auto', 'discovered') %}
           <form method="post" action="/targets/{{ c.id }}/pin" class="inline">
             <button type="submit" class="text-xs text-brand hover:underline">Pin</button>
           </form>

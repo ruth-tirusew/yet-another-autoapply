@@ -79,7 +79,8 @@ class GreenhouseAdapter(BaseAdapter):
                     company=display,
                     url=url,
                     location=loc,
-                    date_posted=item.get("updated_at", ""),
+                    # updated_at moves on every edit; first_published is the posting date.
+                    date_posted=item.get("first_published", ""),
                     description=clean(item.get("content", "")),
                     source_id=str(item.get("id", "")),
                     source_tier="native",

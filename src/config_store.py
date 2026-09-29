@@ -34,6 +34,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         "role_fit_min": 15,
         "maybe_score_boost": 10,
         "stale_days": 30,
+        # Postings open longer than this are rejected before any LLM stage
+        # (see src/posting_age.py); 0 disables the check.
+        "max_posting_age_days": 7,
         "enrich_delay_seconds": 1.0,
         "crawl_delay_seconds": 1.5,
         "enrich_limit": 25,
@@ -52,6 +55,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         # "auto" follows llm_provider; set explicitly to embed with a
         # different backend than the one used for chat.
         "embedding_provider": "auto",
+        # Company boards behind aggregator jobs to crawl natively each run
+        # (see catalog_db.discover_target_companies); 0 disables discovery.
+        "discovered_target_max": 150,
         "niche_terms_extra": [],
         # grounded: extract requirements, retrieve evidence, judge each one,
         # recompute scores deterministically. llm/rules/hybrid are the legacy
@@ -98,6 +104,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         "provider": "ollama",
         "default": "deepseek-r1:1.5b",
         "quality": "gemma3:4b",
+        # Profile grading follows a long rubric that small models don't hold
+        # to; empty uses the quality model.
+        "grading": "",
         "ollama_host": "http://localhost:11434",
     },
     "applicant": {
@@ -240,6 +249,7 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     cfg["stale_job_days"] = int(pipeline.get("stale_days", 30))
     cfg["default_model"] = models.get("default", "deepseek-r1:1.5b")
     cfg["quality_model"] = models.get("quality", "gemma3:4b")
+    cfg["grading_model"] = models.get("grading") or cfg["quality_model"]
     cfg["ollama_host"] = models.get("ollama_host", "http://localhost:11434")
     cfg["llm_provider"] = models.get("provider", "ollama")
     cfg["ever_jobs_url"] = ever.get("api_url", "http://localhost:3001")

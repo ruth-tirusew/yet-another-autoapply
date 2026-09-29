@@ -81,6 +81,7 @@ class ModelsConfig(BaseModel):
     ollama_host: str = "http://localhost:11434"
     default_model: str
     quality_model: str
+    grading_model: str = ""
     embedding_model: str = "mxbai-embed-large"
     api_key: str = ""
 
@@ -148,6 +149,7 @@ def get_full_config() -> dict[str, Any]:
             "ollama_host": cfg["ollama_host"],
             "default_model": cfg["default_model"],
             "quality_model": cfg["quality_model"],
+            "grading_model": models_raw.get("grading", ""),
             "embedding_model": matching_raw.get("embedding_model", "mxbai-embed-large"),
             "api_key_hint": creds.get(provider, {}).get("key_hint", ""),
             "has_api_key": bool(creds.get(provider, {}).get("has_key")),
@@ -177,6 +179,7 @@ def save_models_config(data: dict[str, Any]) -> None:
         "provider": validated.provider,
         "default": validated.default_model,
         "quality": validated.quality_model,
+        "grading": validated.grading_model,
         "ollama_host": validated.ollama_host,
     }
     if uid is not None:

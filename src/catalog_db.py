@@ -9,6 +9,10 @@ import struct
 from datetime import datetime, timedelta
 from typing import Any
 
+from collections import Counter
+
+from src.crawler.ats_detect import board_slug, is_company_job_site
+from src.crawler.posted_date import normalize_posted_date
 from src.db import connect, url_hash
 from src.tenant import resolve_user_id
 
@@ -245,6 +249,22 @@ def migrate_catalog_schema(conn) -> None:
     ):
         if column not in cat_cols:
             conn.execute(f"ALTER TABLE catalog_jobs ADD COLUMN {ddl}")
+    if "date_posted_checked_at" not in cat_cols:
+        # When enrichment last looked for the site's posting date, so a page
+        # without one isn't re-fetched on every run.
+        conn.execute("ALTER TABLE catalog_jobs ADD COLUMN date_posted_checked_at TEXT")
+        # Aggregator rows stored the aggregator's scrape time as date_posted,
+        # which made every posting look new. Clear it once so enrichment
+        # re-reads the real date from the posting page.
+        conn.execute(
+            "UPDATE catalog_jobs SET date_posted = '' WHERE source LIKE 'Job Board Aggregator%'"
+        )
+    if "date_posted_source" not in cat_cols:
+        # Where date_posted came from: 'ats_api' (a company board's API) or
+        # 'job_page' (the JSON-LD on a company's own job page). Only those
+        # are the company's posting date.
+        conn.execute("ALTER TABLE catalog_jobs ADD COLUMN date_posted_source TEXT")
+        _demote_relayed_posting_dates(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_catalog_jobs_fingerprint ON catalog_jobs(fingerprint)")
 
     # Model-tagged vector cache for resume chunks and posting requirements.
@@ -288,6 +308,34 @@ def migrate_catalog_schema(conn) -> None:
     row = conn.execute("SELECT COUNT(*) FROM catalog_jobs").fetchone()
     if row and row[0] == 0:
         _migrate_legacy_jobs(conn)
+
+
+def _demote_relayed_posting_dates(conn) -> None:
+    """One-time fix for rows that stored a re-listing board's date as the posting date.
+
+    Arbeitnow, RemoteOK, Remotive and similar boards report when *they*
+    listed a job, which can be months after the company posted it. That date
+    only proves the job was open by then, so it moves into first_seen (a
+    lower bound on age) and date_posted is cleared for enrichment to fill.
+    """
+    rows = conn.execute(
+        """
+        SELECT id, url, date_posted, first_seen, source_tier, date_posted_checked_at
+        FROM catalog_jobs WHERE COALESCE(date_posted, '') <> ''
+        """
+    ).fetchall()
+    for r in rows:
+        if r["source_tier"] == "native":
+            conn.execute("UPDATE catalog_jobs SET date_posted_source='ats_api' WHERE id=?", (r["id"],))
+        elif r["date_posted_checked_at"] and is_company_job_site(r["url"] or ""):
+            conn.execute("UPDATE catalog_jobs SET date_posted_source='job_page' WHERE id=?", (r["id"],))
+        else:
+            relayed = normalize_posted_date(r["date_posted"])
+            first_seen = min(filter(None, (r["first_seen"], relayed)), default=None)
+            conn.execute(
+                "UPDATE catalog_jobs SET date_posted='', first_seen=? WHERE id=?",
+                (first_seen, r["id"]),
+            )
 
 
 def _migrate_legacy_jobs(conn) -> None:
@@ -447,6 +495,7 @@ def upsert_catalog_job(job: dict[str, Any], source_id: str = "", ats_type: str =
             (uh,),
         ).fetchone()
         if row:
+            _lower_first_seen(conn, uh, job.get("first_seen"))
             if row["source_tier"] == "native" and incoming_tier != "native":
                 # An aggregator re-crawl of a URL already known from a
                 # native fetch must not clobber the more trustworthy native
@@ -474,7 +523,9 @@ def upsert_catalog_job(job: dict[str, Any], source_id: str = "", ats_type: str =
             conn.execute(
                 """
                 UPDATE catalog_jobs SET source=?, source_id=?, title=?, company=?,
-                    location=?, salary=?, tags=?, date_posted=?, url=?,
+                    location=?, salary=?, tags=?,
+                    date_posted=COALESCE(NULLIF(?, ''), date_posted),
+                    date_posted_source=COALESCE(NULLIF(?, ''), date_posted_source), url=?,
                     description_short=COALESCE(NULLIF(?, ''), description_short),
                     ats_type=COALESCE(NULLIF(?, ''), ats_type),
                     fingerprint=?, source_tier=?, company_slug=?,
@@ -490,6 +541,7 @@ def upsert_catalog_job(job: dict[str, Any], source_id: str = "", ats_type: str =
                     job.get("salary", ""),
                     job.get("tags", ""),
                     job.get("date_posted", ""),
+                    job.get("date_posted_source", ""),
                     job.get("url", ""),
                     job.get("description", "") or job.get("description_short", ""),
                     ats_type,
@@ -506,9 +558,9 @@ def upsert_catalog_job(job: dict[str, Any], source_id: str = "", ats_type: str =
             """
             INSERT INTO catalog_jobs (
                 url_hash, source, source_id, title, company, location, salary, tags,
-                date_posted, url, description_short, ats_type, fingerprint,
+                date_posted, date_posted_source, url, description_short, ats_type, fingerprint,
                 source_tier, company_slug, status, first_seen, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
             """,
             (
                 uh,
@@ -520,17 +572,41 @@ def upsert_catalog_job(job: dict[str, Any], source_id: str = "", ats_type: str =
                 job.get("salary", ""),
                 job.get("tags", ""),
                 job.get("date_posted", ""),
+                job.get("date_posted_source", ""),
                 job.get("url", ""),
                 job.get("description", "") or job.get("description_short", ""),
                 ats_type,
                 fingerprint,
                 incoming_tier,
                 job.get("company_slug", ""),
-                now,
+                min(filter(None, (now, job.get("first_seen")))),
                 now,
             ),
         )
         return cur.lastrowid or -1
+
+
+def _lower_first_seen(conn: Any, uh: str, first_seen: str | None) -> None:
+    """Move first_seen back to an earlier sighting reported by the source.
+
+    An aggregator can report when it first listed a job, which is earlier than
+    our own first crawl of it. first_seen is only ever a lower bound on how
+    long a posting has been open (see src/posting_age.py), so the earliest
+    known sighting is the right value. Both sides are ISO-8601, so string
+    comparison orders them.
+    """
+    if first_seen:
+        conn.execute(
+            "UPDATE catalog_jobs SET first_seen=? WHERE url_hash=? AND (first_seen IS NULL OR first_seen > ?)",
+            (first_seen, uh, first_seen),
+        )
+
+
+def lower_catalog_first_seen(first_seen_by_hash: dict[str, str]) -> None:
+    """Bulk ``_lower_first_seen`` for URLs a source skipped as already known."""
+    with connect() as conn:
+        for uh, first_seen in first_seen_by_hash.items():
+            _lower_first_seen(conn, uh, first_seen)
 
 
 def touch_catalog_last_seen(url_hashes: list[str]) -> int:
@@ -717,15 +793,37 @@ def get_catalog_jobs_needing_enrichment(limit: int = 100) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, url, title, company, description_short, source
+            SELECT id, url, title, company, description_short, description_full, source
             FROM catalog_jobs
             WHERE status = 'active'
-              AND (description_full IS NULL OR description_full = '')
+              AND (
+                description_full IS NULL OR description_full = ''
+                OR (COALESCE(date_posted, '') = '' AND date_posted_checked_at IS NULL)
+              )
             LIMIT ?
             """,
             (limit,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def earliest_posting_dates() -> dict[tuple[str, str], str]:
+    """Earliest company-reported posting date per (title, company), lower-cased.
+
+    The same job is often listed on several boards under different URLs; a
+    re-listing board's copy has no trusted date of its own, but the company
+    board's copy does.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT LOWER(TRIM(title)) AS t, LOWER(TRIM(company)) AS c, MIN(date_posted) AS d
+            FROM catalog_jobs
+            WHERE COALESCE(date_posted, '') <> '' AND COALESCE(title, '') <> '' AND COALESCE(company, '') <> ''
+            GROUP BY 1, 2
+            """
+        ).fetchall()
+    return {(r["t"], r["c"]): r["d"] for r in rows}
 
 
 def update_catalog_job(catalog_job_id: int, **fields: Any) -> None:
@@ -893,6 +991,87 @@ def toggle_target_company(company_id: int, user_id: int, enabled: bool) -> None:
             """,
             (1 if enabled else 0, now, company_id, user_id),
         )
+
+
+def discover_target_companies(
+    user_id: int,
+    *,
+    max_companies: int = 150,
+    prune_after_days: int = 3,
+) -> dict[str, int]:
+    """Follow the company boards behind aggregator-relayed jobs natively.
+
+    Aggregator copies of Greenhouse/Ashby/Lever jobs link to the company's
+    own board, whose slug is in the URL. Crawling that board directly gives
+    the company's posting date, full description and closed-job detection,
+    none of which an aggregator copy has. Companies are ranked by how many
+    active catalog jobs point at their board, and added with
+    origin='discovered' up to ``max_companies``. Blocked companies are
+    skipped, and 'manual'/'auto' rows are never touched.
+
+    A discovered company is removed again once no active catalog job points
+    at its board (it stopped posting relevant roles, or the board is gone),
+    after ``prune_after_days`` so a new addition gets a crawl first.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT url, company, company_slug, ats_type, source_tier FROM catalog_jobs WHERE status = 'active'"
+        ).fetchall()
+        existing = conn.execute(
+            "SELECT id, company_slug, ats_type, origin, created_at FROM target_companies WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+        blocked = {
+            (r["company_slug"], r["ats_type"])
+            for r in conn.execute(
+                "SELECT company_slug, ats_type FROM target_company_blocklist WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+        }
+
+    job_counts: Counter[tuple[str, str]] = Counter()
+    names: dict[tuple[str, str], Counter[str]] = {}
+    for r in rows:
+        if r["source_tier"] == "native" and r["company_slug"]:
+            key = (r["ats_type"] or "", r["company_slug"].lower())
+        else:
+            found = board_slug(r["url"] or "")
+            if not found:
+                continue
+            key = found
+        job_counts[key] += 1
+        names.setdefault(key, Counter())[r["company"] or ""] += 1
+
+    existing_keys = {(r["ats_type"], r["company_slug"]) for r in existing}
+    discovered = [r for r in existing if r["origin"] == "discovered"]
+
+    pruned = 0
+    cutoff = datetime.utcnow() - timedelta(days=prune_after_days)
+    for r in discovered:
+        if job_counts.get((r["ats_type"], r["company_slug"])):
+            continue
+        try:
+            created = datetime.fromisoformat(r["created_at"])
+        except (TypeError, ValueError):
+            continue
+        if created > cutoff:
+            continue
+        with connect() as conn:
+            conn.execute("DELETE FROM target_companies WHERE id = ? AND user_id = ?", (r["id"], user_id))
+        pruned += 1
+
+    added = 0
+    room = max_companies - (len(discovered) - pruned)
+    for (ats, slug), _count in job_counts.most_common():
+        if room <= 0:
+            break
+        if (ats, slug) in existing_keys or (slug, ats) in blocked:
+            continue
+        display = names[(ats, slug)].most_common(1)[0][0]
+        add_target_company(user_id, slug, ats, display_name=display, origin="discovered")
+        added += 1
+        room -= 1
+    return {"added": added, "pruned": pruned}
 
 
 def sync_target_company_watchlist(

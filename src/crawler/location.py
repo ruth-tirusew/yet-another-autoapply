@@ -541,6 +541,16 @@ def parse_job_location(location: str = "", description: str = "") -> ParsedLocat
             restriction_label=loc,
         )
 
+    # An unrecognized place that never mentions remote work ("Zürich",
+    # "Cheltenham") is an office location, not an open-to-anyone listing.
+    # "remot" also covers Spanish/Portuguese "remoto"/"remota".
+    if "remot" not in loc_lower:
+        return ParsedLocation(
+            is_worldwide=False,
+            allowed_country_codes=frozenset(),
+            restriction_label=loc,
+        )
+
     return ParsedLocation(is_worldwide=True, allowed_country_codes=None)
 
 

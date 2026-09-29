@@ -57,10 +57,10 @@ def targets_delete(company_id: int, user: dict = Depends(require_user)):
             "SELECT origin FROM target_companies WHERE id = ? AND user_id = ?",
             (company_id, user["id"]),
         ).fetchone()
-    # Removing a company the watchlist auto-added is treated as a "don't
-    # want this" signal and stops it being auto-added again; removing one
-    # you added yourself is just... removing it.
-    blocklist = bool(row and row["origin"] == "auto")
+    # Removing a company the watchlist auto-added or board discovery found is
+    # treated as a "don't want this" signal and stops it being added again;
+    # removing one you added yourself is just... removing it.
+    blocklist = bool(row and row["origin"] in ("auto", "discovered"))
     delete_target_company(company_id, user["id"], blocklist=blocklist)
     return RedirectResponse("/targets", status_code=303)
 

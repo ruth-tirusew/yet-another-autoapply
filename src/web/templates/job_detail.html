@@ -42,6 +42,10 @@
   <div class="lg:col-span-2 bg-white dark:bg-stone-900 rounded-xl p-4 shadow-sm border border-stone-100 dark:border-stone-800">
     <h2 class="text-xl font-bold text-stone-900 dark:text-stone-100">{{ job.title or 'Untitled' }}</h2>
     <p class="text-stone-600 dark:text-stone-400 mt-1">{{ job.company or '' }}{% if job.location %} · {{ job.location }}{% endif %}</p>
+    {% set posted = parse_posted_date(job.date_posted) %}
+    <p class="text-xs text-stone-500 dark:text-stone-400 mt-1">
+      {% if posted %}Posted {{ posted.strftime('%b %-d, %Y') }}{% else %}Posting date not published by the site{% endif %}
+    </p>
     <div class="flex flex-wrap gap-2 mt-2">
       {{ status_badge(job.status) }}
       {% if ats_badge %}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">{{ ats_badge }}</span>{% endif %}

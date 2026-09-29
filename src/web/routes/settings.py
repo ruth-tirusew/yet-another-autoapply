@@ -128,6 +128,7 @@ async def save_models(request: Request):
             "ollama_host": form.get("ollama_host", ""),
             "default_model": form.get("default_model", ""),
             "quality_model": form.get("quality_model", ""),
+            "grading_model": form.get("grading_model", ""),
             "embedding_model": form.get("embedding_model", "mxbai-embed-large"),
             "api_key": form.get("api_key", ""),
         }

@@ -17,6 +17,7 @@ from src.db import connect, get_job, get_jobs_by_status, get_profile, log_applic
 from src.hiring_agent_bridge import format_evaluation_for_match, resume_to_text
 from src.llm import chat_json, render_template
 from src.matching.engine import MatchContext, grounded_match
+from src.posting_age import reject_stale_postings
 from src.profile import resolve_resume_variant_for_job
 from src.rule_engine import UNCLASSIFIED_MARKER, score_job_rules
 from src.tenant import resolve_user_id
@@ -264,6 +265,10 @@ def match_all(
     matching = cfg.get("matching", {})
     prefilter_on = matching.get("vector_prefilter_enabled", True)
     vector_llm_min = float(matching.get("vector_llm_min_score", 0.50))
+
+    aged = reject_stale_postings(user_id=user_id)
+    if aged["rejected"] and log_fn:
+        log_fn(f"  Rejected {aged['rejected']} postings open longer than the age limit")
 
     jobs = get_jobs_by_status(
         "new",

@@ -21,6 +21,7 @@ SAMPLE_JOBS = [
         "remote": True,
         "url": "https://boards.greenhouse.io/acme/jobs/123",
         "scraped_at": "2026-06-15T00:00:00Z",
+        "first_seen": "2026-06-01T00:00:00Z",
         "ats": "Greenhouse",
         "salary": None,
         "is_recruiter": False,
@@ -94,6 +95,9 @@ class JobBoardAggregatorTests(unittest.TestCase):
         self.assertEqual(jobs[0]["company"], "Acme")
         self.assertEqual(jobs[0]["url"], "https://boards.greenhouse.io/acme/jobs/123")
         self.assertIn("Greenhouse", jobs[0]["tags"])
+        # scraped_at is when the aggregator scraped it, not a posting date.
+        self.assertEqual(jobs[0]["date_posted"], "")
+        self.assertEqual(jobs[0]["first_seen"], "2026-06-01T00:00:00+00:00")
 
     def test_fetch_preserves_country_restricted_location_and_filters_it(self):
         source = {

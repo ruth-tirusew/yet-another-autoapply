@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-from src.catalog_db import list_target_companies
+from src.catalog_db import discover_target_companies, list_target_companies
 from src.config import get_config
 from src.config_store import PLATFORM_SOURCES_USER_ID, list_sources
 from src.crawler.registry import get_adapter
@@ -30,7 +30,12 @@ def _target_company_sources(persist: bool = True) -> list[dict[str, Any]]:
     per-job ``upsert_job`` calls, not this adapter's side effect.
     """
     sources = []
+    max_discovered = int(get_config().get("matching", {}).get("discovered_target_max", 150))
     for uid in list_user_ids():
+        if persist and max_discovered > 0:
+            found = discover_target_companies(uid, max_companies=max_discovered)
+            if found["added"] or found["pruned"]:
+                print(f"  Target boards (user {uid}): +{found['added']} discovered, -{found['pruned']} pruned")
         companies = [c for c in list_target_companies(uid) if c.get("enabled", True)]
         if not companies:
             continue

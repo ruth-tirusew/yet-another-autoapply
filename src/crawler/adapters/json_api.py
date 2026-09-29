@@ -87,10 +87,15 @@ class JsonApiAdapter(BaseAdapter):
         if filter_relevant and not is_relevant(title, tags_str, str(desc)):
             return None
         if not filter_relevant and label not in (
-            "Remotive", "Jobicy", "Arbeitnow", "Himalayas", "Golang Cafe",
+            "Remotive", "Jobicy", "Himalayas", "Golang Cafe",
         ):
             if not is_relevant(title, tags_str, str(desc)):
                 return None
+
+        # Sources that flag remote-ness per job (e.g. Arbeitnow, whose API
+        # ignores a remote=true query param) mark on-site roles explicitly.
+        if str(item.get("remote", "")).strip().lower() == "false":
+            return None
 
         loc = (
             item.get("location") or item.get("candidate_required_location")
@@ -123,7 +128,7 @@ class JsonApiAdapter(BaseAdapter):
             location=str(loc),
             salary=str(item.get("salary") or item.get("salaryRange") or item.get("annualSalaryMin") or ""),
             tags=tags_str,
-            date_posted=str(item.get("date") or item.get("publication_date") or item.get("pubDate") or item.get("createdAt") or item.get("created_at") or item.get("updated_at") or ""),
+            date_posted=str(item.get("date") or item.get("publication_date") or item.get("pubDate") or item.get("createdAt") or item.get("created_at") or ""),
             description=clean(str(desc)),
             source_id=uid,
         )

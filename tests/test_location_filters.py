@@ -195,5 +195,16 @@ class LocationParsingTests(unittest.TestCase):
         self.assertTrue(parsed.is_worldwide)
 
 
+    def test_bare_office_city_is_not_worldwide(self):
+        for loc in ("Zürich", "Cheltenham", "London (Shoreditch)", "Hybrid", "In-Office"):
+            with self.subTest(location=loc):
+                parsed = parse_job_location(loc)
+                self.assertFalse(parsed.is_worldwide)
+                self.assertFalse(is_worldwide(loc))
+
+    def test_remote_in_other_languages_still_worldwide(self):
+        self.assertTrue(is_worldwide("Remoto"))
+
+
 if __name__ == "__main__":
     unittest.main()

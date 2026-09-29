@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timezone
 
 from bs4 import BeautifulSoup
 
 from src.config import get_config
+from src.crawler.ats_detect import is_company_job_site
 from src.crawler.http import get
+from src.crawler.posted_date import extract_json_ld_date_posted, normalize_posted_date
 from src.catalog_db import get_catalog_jobs_needing_enrichment, update_catalog_job
 
 
@@ -49,6 +52,43 @@ def _extract_text(html: str, url: str) -> str:
     return ""
 
 
+_GREENHOUSE_JOB_URL = re.compile(r"(?:job-)?boards\.greenhouse\.io/([^/?#]+)/jobs/(\d+)")
+
+
+def _greenhouse_first_published(url: str) -> str:
+    """Posting date from Greenhouse's job API.
+
+    Greenhouse's job-boards pages don't embed a JSON-LD JobPosting, but the
+    public board API reports ``first_published`` for every job.
+    """
+    m = _GREENHOUSE_JOB_URL.search(url)
+    if not m:
+        return ""
+    board, job_id = m.groups()
+    r = get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}")
+    if r.status_code != 200:
+        return ""
+    return normalize_posted_date(r.json().get("first_published"))
+
+
+def _company_posting_date(url: str, html: str) -> dict:
+    """The company's own posting date for ``url``, as catalog fields.
+
+    A re-listing board's page (Arbeitnow, RemoteOK, ...) publishes its own
+    listing date in the same JSON-LD field, so the page's date only counts
+    when the page is the company's own job page.
+    """
+    if not is_company_job_site(url):
+        return {}
+    posted = extract_json_ld_date_posted(html)
+    if posted:
+        return {"date_posted": posted, "date_posted_source": "job_page"}
+    posted = _greenhouse_first_published(url)
+    if posted:
+        return {"date_posted": posted, "date_posted_source": "ats_api"}
+    return {}
+
+
 def enrich_jobs(limit: int = 100, delay: float | None = None, user_id: int | None = None) -> int:
     delay = delay if delay is not None else get_config().get("pipeline", {}).get("enrich_delay_seconds", 1.5)
     jobs = get_catalog_jobs_needing_enrichment(limit=limit)
@@ -57,16 +97,26 @@ def enrich_jobs(limit: int = 100, delay: float | None = None, user_id: int | Non
         url = job.get("url", "")
         if not url:
             continue
+        fields: dict = {
+            "date_posted_checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if job.get("description_full") and not is_company_job_site(url):
+            # Only here for a posting date, which a re-listing board's page
+            # can't provide; mark it checked without fetching.
+            update_catalog_job(job["id"], **fields)
+            continue
         try:
             r = get(url)
             if r.status_code != 200:
+                update_catalog_job(job["id"], **fields)
                 continue
-            full = _extract_text(r.text, url)
-            if not full:
-                full = job.get("description_short") or ""
-            if full:
-                update_catalog_job(job["id"], description_full=full)
-                count += 1
+            fields.update(_company_posting_date(url, r.text))
+            if not job.get("description_full"):
+                full = _extract_text(r.text, url) or job.get("description_short") or ""
+                if full:
+                    fields["description_full"] = full
+                    count += 1
+            update_catalog_job(job["id"], **fields)
             time.sleep(delay)
         except Exception as e:
             print(f"  [enrich] catalog {job['id']} {url[:60]}: {e}")

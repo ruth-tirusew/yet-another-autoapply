@@ -197,7 +197,7 @@ def evaluate_profile(resume: dict, github_json: dict | None = None) -> dict:
             # Deterministic sampling: the grade is compared across uploads, so
             # run-to-run variance would read as a real change in the CV.
             evaluator = ResumeEvaluator(
-                model_name=cfg["quality_model"],
+                model_name=cfg["grading_model"],
                 model_params=EVALUATION_MODEL_PARAMS,
                 target_role=target_role,
             )

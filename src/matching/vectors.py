@@ -189,7 +189,7 @@ def embed_texts(
                 long_count, len(texts), token_limit, model,
             )
 
-    provider = get_provider(user_id)
+    provider = get_provider(user_id, provider_name=provider_name)
     embed = getattr(provider, "embed", None)
     if embed is None:
         raise EmbeddingUnavailable(
