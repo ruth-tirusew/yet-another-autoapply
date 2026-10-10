@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 from unittest import mock
 
+from src.db import get_job
 from src.matching.chunking import chunk_posting
-from src.matching.prefilter import PrefilterBatch, posting_chunk_requirements
+from src.matching.prefilter import PrefilterBatch, posting_chunk_requirements, prefilter_job
+from src.matching.vectors import EmbeddingUnavailable
 from tests.helpers import TempDBTestCase
 
 POSTING = """Requirements
@@ -199,6 +201,20 @@ class PrefilterJobTests(TempDBTestCase):
         self.assertLess(score, 0.9)
         self.assertEqual(job["status"], "skipped")
         self.assertIn("vector score", job["match_summary"])
+
+    def test_lexical_fallback_fails_open_instead_of_skipping(self):
+        """Lexical scores are max-normalized, not on the cosine scale the
+        thresholds assume, so a backend outage must leave the job unscored
+        and still matchable rather than terminally skipped."""
+        cfg = {"vector_prefilter_enabled": True, "vector_min_score": 0.99, "vector_llm_min_score": 0.99}
+        with mock.patch(
+            "src.matching.vectors.embed_texts", side_effect=EmbeddingUnavailable("backend down")
+        ), mock.patch("src.matching.prefilter._matching_cfg", return_value=cfg):
+            score = prefilter_job(self.user_job_id, user_id=self.uid)
+        job = get_job(self.user_job_id, user_id=self.uid)
+        self.assertIsNone(score)
+        self.assertEqual(job["status"], "new")
+        self.assertIsNone(job["vector_score"])
 
     def test_disabled_prefilter_returns_none(self):
         from src.prefilter import prefilter_job

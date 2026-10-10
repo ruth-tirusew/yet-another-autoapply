@@ -32,8 +32,9 @@ def _prefix_for(model: str, table: dict[str, str]) -> str:
 class OllamaProvider:
     name = "ollama"
 
-    def __init__(self, host: str = "http://localhost:11434"):
+    def __init__(self, host: str = "http://localhost:11434", *, think: bool = False):
         self.host = host.rstrip("/")
+        self.think = think
         os.environ["OLLAMA_HOST"] = self.host
 
     def chat(
@@ -46,7 +47,7 @@ class OllamaProvider:
     ) -> str:
         import ollama
 
-        kwargs: dict[str, Any] = {"model": model, "messages": messages}
+        kwargs: dict[str, Any] = {"model": model, "messages": messages, "think": self.think}
         if format_schema:
             kwargs["format"] = (
                 format_schema.model_json_schema()

@@ -25,6 +25,7 @@ MODEL_PARAMETERS = {
     "qwen3:1.7b": {"temperature": 0.0, "top_p": 0.9},
     "gemma3:1b": {"temperature": 0.0, "top_p": 0.9},
     "qwen3:4b": {"temperature": 0.1, "top_p": 0.4},
+    "qwen3.5:4b": {"temperature": 0.1, "top_p": 0.8},
     "gemma3:4b": {"temperature": 0.1, "top_p": 0.9},
     "gemma3:12b": {"temperature": 0.1, "top_p": 0.9},
     "mistral:7b": {"temperature": 0.1, "top_p": 0.9},

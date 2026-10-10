@@ -37,7 +37,10 @@ def get_provider(user_id: int | None = None, *, provider_name: str | None = None
             raise RuntimeError("Gemini API key not configured. Add it in Settings → Models.")
         return GeminiProvider(key)
 
-    return OllamaProvider(host=cfg.get("ollama_host", "http://localhost:11434"))
+    return OllamaProvider(
+        host=cfg.get("ollama_host", "http://localhost:11434"),
+        think=bool(cfg.get("ollama_think", False)),
+    )
 
 
 def list_available_models(user_id: int | None = None) -> list[str]:

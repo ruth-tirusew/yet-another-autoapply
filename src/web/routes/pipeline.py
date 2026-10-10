@@ -9,6 +9,7 @@ from src.db import get_pipeline_readiness
 from src.web.auth.deps import require_user
 from src.web.deps import render
 from src.web.services.pipeline_runner import is_busy, run_state_dict, start_run
+from src.web.services.sse import status_stream
 from src.web.services.ui_helpers import pipeline_health, pipeline_stages
 
 router = APIRouter()
@@ -64,3 +65,14 @@ def pipeline_run(
 @router.get("/partials/pipeline-status")
 def pipeline_status_partial(request: Request):
     return render(request, "partials/pipeline_status.html", {"state": run_state_dict()})
+
+
+@router.get("/stream/pipeline-status")
+def pipeline_status_stream(request: Request, user: dict = Depends(require_user)):
+    return status_stream(
+        request,
+        is_running=lambda: run_state_dict(user["id"])["running"],
+        render_state=lambda: render(
+            request, "partials/pipeline_status.html", {"state": run_state_dict(user["id"])}
+        ),
+    )

@@ -108,6 +108,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         # to; empty uses the quality model.
         "grading": "",
         "ollama_host": "http://localhost:11434",
+        # Thinking models (qwen3.5, deepseek-r1) spend minutes reasoning per
+        # call on CPU; every call here is structured JSON, so off by default.
+        "ollama_think": False,
     },
     "applicant": {
         "name": "",
@@ -251,6 +254,7 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     cfg["quality_model"] = models.get("quality", "gemma3:4b")
     cfg["grading_model"] = models.get("grading") or cfg["quality_model"]
     cfg["ollama_host"] = models.get("ollama_host", "http://localhost:11434")
+    cfg["ollama_think"] = bool(models.get("ollama_think", False))
     cfg["llm_provider"] = models.get("provider", "ollama")
     cfg["ever_jobs_url"] = ever.get("api_url", "http://localhost:3001")
     cfg["ever_jobs_enabled"] = bool(ever.get("enabled", False))

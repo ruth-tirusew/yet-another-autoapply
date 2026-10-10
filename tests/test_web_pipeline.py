@@ -33,3 +33,11 @@ def test_pipeline_run_starts_with_requested_stages(auth_client):
     args, kwargs = mocked_start.call_args
     assert args[0] == ["crawl", "match"]
     assert kwargs["user_id"] == 1
+
+
+def test_pipeline_status_stream_sends_terminal_state_and_closes(auth_client):
+    resp = auth_client.get("/stream/pipeline-status")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.text.startswith("event: update\ndata: ")
+    assert 'id="pipeline-status"' in resp.text

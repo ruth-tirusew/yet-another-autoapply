@@ -151,6 +151,20 @@ def prefilter_job(
         return None  # posting has no extractable content to prefilter against
 
     retrieved = retriever.retrieve(chunk_reqs, job_key=job_key)
+    if retriever.backend != "vector":
+        # Lexical scores are max-normalized per requirement, so they are not
+        # on the cosine scale the thresholds below were set for. Skipping on
+        # them would terminally reject jobs just because the embedding
+        # backend was down, so fail open: leave the job unscored (NULL passes
+        # the match gate and is retried by the next prefilter run).
+        log_application_event(
+            user_job_id,
+            "prefilter_degraded",
+            {"vector_variant": variant, "retrieval": retriever.backend, "warning": retriever.warning},
+            user_id=uid,
+        )
+        return None
+
     score = retriever.coverage_hint(retrieved)
 
     vector_min = float(cfg.get("vector_min_score", 0.35))

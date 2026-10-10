@@ -35,6 +35,7 @@ from src.web.services.job_generator import (
 )
 from src.web.services.job_scorer import get_job_score_state, is_job_scoring, start_job_score
 from src.web.services.pipeline_runner import is_busy, start_run
+from src.web.services.sse import status_stream
 from src.web.services.ui_helpers import parse_apply_result
 
 router = APIRouter()
@@ -122,6 +123,23 @@ def job_score_status_partial(request: Request, job_id: int, user: dict = Depends
         {"job_id": job_id, "running": running, "error": error},
     )
 
+
+@router.get("/stream/job/{job_id}/generate-status")
+def job_generate_status_stream(request: Request, job_id: int, user: dict = Depends(require_user)):
+    return status_stream(
+        request,
+        is_running=lambda: is_job_generating(job_id),
+        render_state=lambda: job_generate_status_partial(request, job_id, user),
+    )
+
+
+@router.get("/stream/job/{job_id}/score-status")
+def job_score_status_stream(request: Request, job_id: int, user: dict = Depends(require_user)):
+    return status_stream(
+        request,
+        is_running=lambda: is_job_scoring(job_id),
+        render_state=lambda: job_score_status_partial(request, job_id, user),
+    )
 
 @router.post("/jobs/clear")
 def clear_jobs(user: dict = Depends(require_user)):

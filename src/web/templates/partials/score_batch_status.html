@@ -1,7 +1,6 @@
 <div id="score-batch-status"
   {% if state.running %}
-  hx-get="/partials/pipeline-status"
-  hx-trigger="every 5s [document.visibilityState==='visible']"
+  hx-ext="sse" sse-connect="/stream/pipeline-status" sse-swap="update"
   hx-swap="outerHTML"
   {% endif %}
   class="text-sm">

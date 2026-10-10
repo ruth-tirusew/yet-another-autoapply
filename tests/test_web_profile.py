@@ -46,11 +46,12 @@ def test_upload_runs_in_background_and_page_shows_progress(auth_client):
     assert 'action="/profile/upload"' not in page.text
 
 
-def test_upload_status_partial_polls_while_running(auth_client):
+def test_upload_status_partial_streams_while_running(auth_client):
     with mock.patch("src.web.routes.profile.is_profile_uploading", return_value=True):
         resp = auth_client.get("/partials/profile-upload-status")
     assert resp.status_code == 200
-    assert "hx-get=\"/partials/profile-upload-status\"" in resp.text
+    assert "sse-connect=\"/stream/profile-upload-status\"" in resp.text
+    assert "every 5s" not in resp.text
 
 
 def test_upload_status_partial_refreshes_page_when_done(auth_client):
