@@ -12,13 +12,14 @@ storage, so ``cli.py`` and the pipeline stages need no changes.
 
 from __future__ import annotations
 
-from src.catalog_db import update_catalog_job
+from src.catalog_db import seen_after_clause, update_catalog_job
 from src.db import connect
 from src.matching.chunking import text_hash
 from src.matching.prefilter import PrefilterBatch, posting_chunk_requirements
 from src.matching.requirements import source_hash
 from src.matching.vectors import OWNER_REQUIREMENT, EmbeddingUnavailable, embed_with_cache, purge
 from src.matching.vectors import cosine as cosine_similarity  # noqa: F401  (re-exported for callers)
+from src.posting_age import catalog_seen_after
 from src.tenant import resolve_user_id
 
 __all__ = [
@@ -59,21 +60,23 @@ def embed_catalog_jobs(limit: int = 200, *, scan_limit: int | None = None) -> in
     not just when it has never been embedded — the old ``embedding IS NULL``
     check meant a job first embedded from a 350-char crawl snippet was never
     re-embedded once the ``enrich`` stage filled in its full description.
-    Scans the ``scan_limit`` most recently seen active jobs (default
-    ``limit * 5``) to find up to ``limit`` that actually need work, so an
+    Scans the ``scan_limit`` active jobs, never-embedded ones first, then most
+    recently seen (default ``limit * 5``) to find up to ``limit`` that actually need work, so an
     unchanged catalog costs only cheap hash comparisons, not embedding calls.
+    Jobs already past every user's posting-age limit are skipped.
     """
     scan_limit = scan_limit or max(limit * 5, limit)
+    age_sql, age_params = seen_after_clause(catalog_seen_after())
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT id, title, company, description_short, description_full, embed_content_hash
             FROM catalog_jobs
-            WHERE status = 'active'
-            ORDER BY last_seen DESC
+            WHERE status = 'active'{age_sql}
+            ORDER BY (embed_content_hash IS NULL) DESC, last_seen DESC
             LIMIT ?
             """,
-            (scan_limit,),
+            (*age_params, scan_limit),
         ).fetchall()
 
     embedded = 0

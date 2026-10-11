@@ -1,4 +1,8 @@
-"""Orchestrate platform crawl → enrich → embed → per-user sync → prefilter → match → generate."""
+"""Orchestrate platform crawl → per-user sync → enrich → embed → prefilter → match → generate.
+
+Sync runs between crawl and enrich so stale postings are rejected, and fresh
+ones are waiting in a queue, before enrich and embed pick what to work on.
+"""
 
 from __future__ import annotations
 
@@ -41,6 +45,16 @@ def run_platform_stages(
             print("  [embed] embeddings module not available, skipping")
 
 
+def run_sync_stage(user_id: int | None = None) -> int:
+    """Copy fresh catalog listings into the user's queue and reject any
+    queued posting that has aged past the limit."""
+    print("\n── Sync catalog to user ──")
+    sync_limit = get_config().get("pipeline", {}).get("sync_limit", 500)
+    synced = sync_user_jobs(user_id=user_id, limit=sync_limit)
+    reject_stale_postings(user_id=user_id)
+    return synced
+
+
 def run_user_stages(
     sync: bool = True,
     prefilter: bool = True,
@@ -52,9 +66,7 @@ def run_user_stages(
     cfg = get_config()
 
     if sync:
-        print("\n── Sync catalog to user ──")
-        sync_limit = cfg.get("pipeline", {}).get("sync_limit", 500)
-        sync_user_jobs(user_id=user_id, limit=sync_limit)
+        run_sync_stage(user_id)
 
     print("\n── Recheck location eligibility ──")
     from src.eligibility_backfill import recheck_eligibility
@@ -130,9 +142,12 @@ def run_pipeline(
     user_id: int | None = None,
 ) -> None:
     init_db()
-    run_platform_stages(crawl=crawl, enrich=enrich, embed=embed)
+    run_platform_stages(crawl=crawl, enrich=False, embed=False)
+    if sync:
+        run_sync_stage(user_id)
+    run_platform_stages(crawl=False, enrich=enrich, embed=embed)
     run_user_stages(
-        sync=sync,
+        sync=False,
         prefilter=prefilter,
         match=match,
         generate=generate,

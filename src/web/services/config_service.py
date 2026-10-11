@@ -35,6 +35,7 @@ class PipelineConfig(BaseModel):
     role_fit_min: int = Field(ge=0, le=25, default=15)
     maybe_score_boost: int = Field(ge=0, le=50, default=10)
     stale_days: int = Field(ge=1, le=365)
+    max_posting_age_days: int = Field(ge=0, le=3650, default=7)
     enrich_delay_seconds: float = Field(ge=0)
     crawl_delay_seconds: float = Field(ge=0)
     enrich_limit: int = Field(ge=1, le=1000)

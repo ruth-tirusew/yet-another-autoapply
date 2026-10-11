@@ -705,21 +705,28 @@ def expire_missing_catalog_jobs(ats_type: str, company_slug: str, current_urls: 
             """,
             (ats_type, company_slug),
         ).fetchall()
-        missing_ids = [r["id"] for r in rows if url_hash(r["url"]) not in current_hashes]
-        if not missing_ids:
-            return 0
-        placeholders = ",".join("?" * len(missing_ids))
-        conn.execute(f"UPDATE catalog_jobs SET status='expired' WHERE id IN ({placeholders})", missing_ids)
-        status_placeholders = ",".join("?" * len(_STALE_DEMOTABLE_STATUSES))
+    missing_ids = [r["id"] for r in rows if url_hash(r["url"]) not in current_hashes]
+    expire_catalog_jobs(missing_ids)
+    return len(missing_ids)
+
+
+def expire_catalog_jobs(catalog_job_ids: list[int]) -> None:
+    """Mark catalog rows closed: 'expired' in the catalog, and 'stale' in
+    every user queue that hadn't acted on them yet."""
+    if not catalog_job_ids:
+        return
+    placeholders = ",".join("?" * len(catalog_job_ids))
+    status_placeholders = ",".join("?" * len(_STALE_DEMOTABLE_STATUSES))
+    with connect() as conn:
+        conn.execute(f"UPDATE catalog_jobs SET status='expired' WHERE id IN ({placeholders})", catalog_job_ids)
         conn.execute(
             f"""
             UPDATE user_jobs SET status='stale', classified_by='closed'
             WHERE catalog_job_id IN ({placeholders})
               AND status IN ({status_placeholders})
             """,
-            (*missing_ids, *_STALE_DEMOTABLE_STATUSES),
+            (*catalog_job_ids, *_STALE_DEMOTABLE_STATUSES),
         )
-    return len(missing_ids)
 
 
 def ensure_user_job_for_catalog(catalog_job_id: int, user_id: int) -> int:
@@ -741,21 +748,32 @@ def ensure_user_job_for_catalog(catalog_job_id: int, user_id: int) -> int:
         return cur.lastrowid or -1
 
 
-def sync_catalog_to_user(user_id: int | None = None, limit: int = 500) -> int:
+def seen_after_clause(seen_after: str | None, column: str = "first_seen") -> tuple[str, list[Any]]:
+    """SQL filter dropping jobs first seen before ``seen_after`` (an ISO
+    timestamp); jobs with no ``first_seen`` are kept."""
+    if not seen_after:
+        return "", []
+    return f" AND ({column} IS NULL OR {column} >= ?)", [seen_after]
+
+
+def sync_catalog_to_user(
+    user_id: int | None = None, limit: int = 500, *, seen_after: str | None = None
+) -> int:
     uid = resolve_user_id(user_id)
     now = datetime.utcnow().isoformat()
+    age_sql, age_params = seen_after_clause(seen_after, "cj.first_seen")
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT cj.id FROM catalog_jobs cj
             WHERE cj.status = 'active'
               AND cj.id NOT IN (
                 SELECT catalog_job_id FROM user_jobs WHERE user_id = ?
-              )
+              ){age_sql}
             ORDER BY cj.last_seen DESC
             LIMIT ?
             """,
-            (uid, limit),
+            (uid, *age_params, limit),
         ).fetchall()
         count = 0
         for row in rows:
@@ -789,20 +807,34 @@ def get_catalog_url_hashes() -> set[str]:
     return {row["url_hash"] for row in rows}
 
 
-def get_catalog_jobs_needing_enrichment(limit: int = 100) -> list[dict]:
+def get_catalog_jobs_needing_enrichment(limit: int = 100, *, seen_after: str | None = None) -> list[dict]:
+    age_sql, age_params = seen_after_clause(seen_after)
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT id, url, title, company, description_short, description_full, source
             FROM catalog_jobs
             WHERE status = 'active'
               AND (
                 description_full IS NULL OR description_full = ''
                 OR (COALESCE(date_posted, '') = '' AND date_posted_checked_at IS NULL)
-              )
+              ){age_sql}
+            -- Jobs waiting in someone's 'new' queue first (match skips them
+            -- until they have a description), then never-attempted jobs,
+            -- then the longest since their last attempt, so dead links
+            -- (404s, timeouts) rotate to the back instead of filling every
+            -- run's window. Freshest first within each group.
+            ORDER BY
+              EXISTS (
+                SELECT 1 FROM user_jobs uj
+                WHERE uj.catalog_job_id = catalog_jobs.id AND uj.status = 'new'
+              ) DESC,
+              date_posted_checked_at IS NOT NULL,
+              date_posted_checked_at,
+              first_seen DESC
             LIMIT ?
             """,
-            (limit,),
+            (*age_params, limit),
         ).fetchall()
     return [dict(r) for r in rows]
 

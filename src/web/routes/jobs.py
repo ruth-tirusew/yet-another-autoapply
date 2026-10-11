@@ -150,22 +150,36 @@ def clear_jobs(user: dict = Depends(require_user)):
     )
 
 
+# Whitelist of sortable columns; the value is interpolated into SQL, never user input.
+JOB_SORTS = {
+    "score": "COALESCE(uj.match_score, -1)",
+    "vector": "COALESCE(uj.vector_score, -1)",
+    "title": "LOWER(COALESCE(cj.title, ''))",
+    "company": "LOWER(COALESCE(cj.company, ''))",
+    "status": "uj.status",
+    "first_seen": "cj.first_seen",
+}
+
+
 @router.get("/jobs")
-def jobs_list(request: Request, status: str = "", min_score: str = ""):
+def jobs_list(request: Request, status: str = "", min_score: str = "", sort: str = "score", dir: str = "desc"):
     from src.config import get_config
     from src.db import count_jobs_by_status, get_jobs
     from src.matcher import count_matchable_new_jobs
     from src.web.services.pipeline_runner import is_busy
 
-    jobs = get_jobs(limit=500)
-    if status:
-        jobs = [j for j in jobs if j.get("status") == status]
-    if min_score:
-        try:
-            ms = float(min_score)
-            jobs = [j for j in jobs if (j.get("match_score") or 0) >= ms]
-        except ValueError:
-            pass
+    sort = sort if sort in JOB_SORTS else "score"
+    direction = "ASC" if dir == "asc" else "DESC"
+    try:
+        score_floor = float(min_score) if min_score else None
+    except ValueError:
+        score_floor = None
+    jobs = get_jobs(
+        status=status or None,
+        limit=500,
+        order_by=f"{JOB_SORTS[sort]} {direction}, cj.last_seen DESC",
+        min_score=score_floor,
+    )
     cfg = get_config()
     counts = count_jobs_by_status()
     matchable_new = count_matchable_new_jobs()
@@ -176,6 +190,8 @@ def jobs_list(request: Request, status: str = "", min_score: str = ""):
             "jobs": jobs,
             "filter_status": status,
             "filter_min_score": min_score,
+            "sort": sort,
+            "dir": direction.lower(),
             "jobs_new": counts.get("new", 0),
             "jobs_scored": counts.get("scored", 0),
             "matchable_new": matchable_new,

@@ -12,12 +12,13 @@ is left alone.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from src.catalog_db import earliest_posting_dates
 from src.config import get_config
+from src.config_store import get_collection
 from src.crawler.posted_date import parse_posted_date
-from src.db import get_jobs_by_statuses, log_application_event, update_job
+from src.db import get_jobs_by_statuses, list_user_ids, log_application_event, update_job
 from src.tenant import resolve_user_id
 
 DEFAULT_MAX_AGE_DAYS = 7
@@ -49,9 +50,39 @@ def posting_age_days(
     return (now - opened).total_seconds() / 86400
 
 
-def max_posting_age_days() -> int:
-    """Configured limit; 0 or less disables the filter."""
-    return int(get_config().get("pipeline", {}).get("max_posting_age_days", DEFAULT_MAX_AGE_DAYS))
+def max_posting_age_days(user_id: int | None = None) -> int:
+    """Configured limit; 0 or less disables the filter.
+
+    Without ``user_id`` this reads the current tenant's config.
+    """
+    pipeline = get_config().get("pipeline", {}) if user_id is None else get_collection("pipeline", user_id=user_id)
+    return int(pipeline.get("max_posting_age_days", DEFAULT_MAX_AGE_DAYS))
+
+
+def _cutoff(max_age: int, now: datetime | None) -> str | None:
+    if max_age <= 0:
+        return None
+    return ((now or datetime.now(timezone.utc)) - timedelta(days=max_age)).isoformat()
+
+
+def user_seen_after(user_id: int, now: datetime | None = None) -> str | None:
+    """Oldest ``first_seen`` that can still pass this user's age limit.
+
+    ``first_seen`` is a lower bound on a posting's age, and age only grows,
+    so a job first seen before this cutoff is certain to be rejected.
+    ``None`` means no cutoff (filter disabled).
+    """
+    return _cutoff(max_posting_age_days(user_id), now)
+
+
+def catalog_seen_after(now: datetime | None = None) -> str | None:
+    """Like :func:`user_seen_after`, for platform stages that serve every
+    user: the loosest limit across users wins, and any user with the filter
+    disabled (or no users at all) means no cutoff."""
+    limits = [max_posting_age_days(uid) for uid in list_user_ids()]
+    if not limits or min(limits) <= 0:
+        return None
+    return _cutoff(max(limits), now)
 
 
 def reject_stale_postings(

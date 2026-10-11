@@ -129,9 +129,9 @@ def pipeline_stages(readiness: dict[str, Any]) -> list[dict[str, Any]]:
 
     stage_defs = [
         ("crawl", "Crawl catalog", total, True, "Platform sources"),
+        ("sync", "Sync", counts.get("new", 0), True, "New in your queue"),
         ("enrich", stage_label("enrich"), readiness.get("jobs_needing_enrich", 0), True, "Catalog descriptions"),
         ("embed", "Embed", total, True, "Vector index"),
-        ("sync", "Sync", counts.get("new", 0), True, "New in your queue"),
         ("prefilter", "Prefilter", counts.get("new", 0), True, "Vector gate"),
         ("match", "Match", matched, True, "ATS scoring"),
         ("generate", "Generate", readiness.get("jobs_queued", 0), True, "Tailor + cover letter"),
@@ -151,7 +151,7 @@ def pipeline_stages(readiness: dict[str, Any]) -> list[dict[str, Any]]:
         elif stage_id == "generate":
             complete = generated > 0
         elif stage_id == "export":
-            complete = False
+            complete = bool(readiness.get("exported"))
         elif stage_id == "apply":
             complete = readiness.get("jobs_applied", 0) > 0
         stages.append(

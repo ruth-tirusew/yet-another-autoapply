@@ -145,6 +145,7 @@ async def save_pipeline(request: Request):
             "role_fit_min": int(form.get("role_fit_min", 15)),
             "maybe_score_boost": int(form.get("maybe_score_boost", 10)),
             "stale_days": int(form.get("stale_days", 30)),
+            "max_posting_age_days": int(form.get("max_posting_age_days", 7)),
             "enrich_delay_seconds": float(form.get("enrich_delay_seconds", 1.0)),
             "crawl_delay_seconds": float(form.get("crawl_delay_seconds", 1.5)),
             "enrich_limit": int(form.get("enrich_limit", 25)),

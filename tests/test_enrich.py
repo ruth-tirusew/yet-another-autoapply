@@ -134,6 +134,52 @@ class EnrichJobsTests(TempDBTestCase):
             count = enrich_jobs(limit=10, delay=0)
         self.assertEqual(count, 0)
 
+    def test_ats_404_expires_the_posting(self):
+        from src.catalog_db import get_catalog_job
+        from src.db import connect, create_user
+        from src.enrich import enrich_jobs
+
+        uid = create_user("closed@test.com", display_name="Closed")["id"]
+        with connect() as conn:
+            conn.execute("INSERT INTO user_jobs (user_id, catalog_job_id, status) VALUES (?, 1, 'new')", (uid,))
+        with mock.patch("src.enrich.get", return_value=mock.Mock(status_code=404, text="")):
+            enrich_jobs(limit=10, delay=0)
+
+        self.assertEqual(get_catalog_job(1)["status"], "expired")
+        with connect() as conn:
+            row = conn.execute("SELECT status, classified_by FROM user_jobs WHERE catalog_job_id = 1").fetchone()
+        self.assertEqual((row["status"], row["classified_by"]), ("stale", "closed"))
+
+    def test_404_on_non_ats_host_is_not_treated_as_closed(self):
+        from src.catalog_db import get_catalog_job
+        from src.db import connect
+        from src.enrich import enrich_jobs
+
+        with connect() as conn:
+            conn.execute("UPDATE catalog_jobs SET url = 'https://careers.example.com/job/1' WHERE id = 1")
+        with mock.patch("src.enrich.get", return_value=mock.Mock(status_code=404, text="")):
+            enrich_jobs(limit=10, delay=0)
+        self.assertEqual(get_catalog_job(1)["status"], "active")
+
+    def test_failed_fetch_rotates_to_back_of_queue(self):
+        from src.catalog_db import get_catalog_jobs_needing_enrichment
+        from src.db import connect, count_catalog_jobs_pending_enrichment
+        from src.enrich import enrich_jobs
+
+        with connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO catalog_jobs (url_hash, title, url, description_short, status)
+                VALUES ('fresh', 'Fresh', 'https://example.com/fresh', 'short', 'active')
+                """
+            )
+        with mock.patch("src.enrich.get", side_effect=TimeoutError("timed out")):
+            enrich_jobs(limit=1, delay=0)
+
+        # The timed-out job stays retryable but no longer blocks the window.
+        self.assertEqual([j["id"] for j in get_catalog_jobs_needing_enrichment(limit=1)], [2])
+        self.assertEqual(count_catalog_jobs_pending_enrichment(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

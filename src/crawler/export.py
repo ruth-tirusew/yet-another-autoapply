@@ -13,11 +13,11 @@ from src.db import list_all_jobs
 
 
 def export_excel(path: str | None = None, user_id: int | None = None) -> str:
-    from src.settings import applications_dir, user_data_dir
+    from src.settings import applications_dir, user_export_path
     from src.tenant import resolve_user_id
 
     uid = resolve_user_id(user_id)
-    out = path or str(user_data_dir(uid) / "jobs_results.xlsx")
+    out = path or str(user_export_path(uid))
     jobs = list_all_jobs(limit=10000, user_id=uid)
 
     wb = Workbook()

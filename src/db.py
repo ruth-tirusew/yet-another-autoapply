@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from src import settings
 from src.crawler.filters import normalize_url
-from src.settings import PROFILE_DIR, ensure_dirs, user_profile_dir
+from src.settings import PROFILE_DIR, ensure_dirs, user_export_path, user_profile_dir
 from src.tenant import resolve_user_id
 from src.config_store import COLLECTION_NAMES, DEFAULT_COLLECTIONS, PLATFORM_SCOPE_ID, PLATFORM_SOURCES_USER_ID, SCOPE_PLATFORM, SCOPE_USER
 
@@ -1047,23 +1047,25 @@ def get_jobs(
     limit: int = 200,
     order_by: str = "COALESCE(uj.match_score, -1) DESC, cj.last_seen DESC",
     user_id: int | None = None,
+    min_score: float | None = None,
 ) -> list[dict]:
     from src.catalog_db import JOB_JOIN_FROM, JOB_JOIN_SELECT
 
     uid = _uid(user_id)
+    where = "uj.user_id = ?"
+    params: list[Any] = [uid]
+    if status:
+        where += " AND uj.status = ?"
+        params.append(status)
+    if min_score is not None:
+        where += " AND COALESCE(uj.match_score, 0) >= ?"
+        params.append(min_score)
+    params.append(limit)
     with connect() as conn:
-        if status:
-            rows = conn.execute(
-                f"{JOB_JOIN_SELECT} {JOB_JOIN_FROM} "
-                f"WHERE uj.user_id = ? AND uj.status = ? ORDER BY {order_by} LIMIT ?",
-                (uid, status, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"{JOB_JOIN_SELECT} {JOB_JOIN_FROM} "
-                f"WHERE uj.user_id = ? ORDER BY {order_by} LIMIT ?",
-                (uid, limit),
-            ).fetchall()
+        rows = conn.execute(
+            f"{JOB_JOIN_SELECT} {JOB_JOIN_FROM} WHERE {where} ORDER BY {order_by} LIMIT ?",
+            params,
+        ).fetchall()
     return [_job_row_to_dict(r) for r in rows]
 
 
@@ -1075,6 +1077,7 @@ def get_jobs_by_status(
     vector_llm_min: float | None = None,
     prefilter_enabled: bool = False,
     require_description: bool = False,
+    unscored_only: bool = False,
 ) -> list[dict]:
     from src.catalog_db import JOB_JOIN_FROM, JOB_JOIN_SELECT
 
@@ -1094,13 +1097,15 @@ def get_jobs_by_status(
             " AND ((cj.description_full IS NOT NULL AND cj.description_full != '')"
             " OR (cj.description_short IS NOT NULL AND cj.description_short != ''))"
         )
+    if unscored_only:
+        extra += " AND uj.vector_score IS NULL"
     params.append(limit)
     with connect() as conn:
         rows = conn.execute(
             f"""
             {JOB_JOIN_SELECT} {JOB_JOIN_FROM}
             WHERE uj.user_id = ? AND uj.status IN ({placeholders}){extra}
-            ORDER BY COALESCE(uj.match_score, uj.vector_score, -1) DESC
+            ORDER BY COALESCE(uj.match_score, uj.vector_score, -1) DESC, uj.id DESC
             LIMIT ?
             """,
             params,
@@ -1173,10 +1178,25 @@ def set_job_status(
         )
 
 
-def get_jobs_needing_enrichment(limit: int = 100, user_id: int | None = None) -> list[dict]:
-    from src.catalog_db import get_catalog_jobs_needing_enrichment
+def count_catalog_jobs_pending_enrichment() -> int:
+    """Active catalog jobs still waiting for their first enrich attempt.
 
-    return get_catalog_jobs_needing_enrichment(limit=limit)
+    Jobs whose fetch already failed (dead link, timeout, no extractable text)
+    stay eligible for a retry but don't count as pending, so the health bar
+    can reach complete instead of waiting on links that will never resolve.
+    """
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT COUNT(*) FROM catalog_jobs
+            WHERE status = 'active'
+              AND date_posted_checked_at IS NULL
+              AND (
+                description_full IS NULL OR description_full = ''
+                OR COALESCE(date_posted, '') = ''
+              )
+            """
+        ).fetchone()[0]
 
 
 def list_all_jobs(limit: int = 200, user_id: int | None = None) -> list[dict]:
@@ -1563,7 +1583,7 @@ def list_applications(
 def get_pipeline_readiness(user_id: int | None = None) -> dict[str, Any]:
     profile = get_profile(user_id)
     status_counts = count_jobs_by_status(user_id)
-    enrich_needed = len(get_jobs_needing_enrichment(limit=10000, user_id=user_id))
+    enrich_needed = count_catalog_jobs_pending_enrichment()
     evaluation = (profile or {}).get("evaluation_json")
     return {
         "profile_loaded": profile is not None,
@@ -1575,5 +1595,6 @@ def get_pipeline_readiness(user_id: int | None = None) -> dict[str, Any]:
         "jobs_approved": status_counts.get("approved", 0),
         "jobs_applied": status_counts.get("applied", 0),
         "jobs_needing_enrich": enrich_needed,
+        "exported": user_export_path(_uid(user_id)).exists(),
         "status_counts": status_counts,
     }

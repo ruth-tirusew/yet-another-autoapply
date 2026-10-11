@@ -9,13 +9,16 @@ from unittest import mock
 from src.catalog_db import (
     _demote_relayed_posting_dates,
     get_catalog_job,
+    get_catalog_jobs_needing_enrichment,
     lower_catalog_first_seen,
     update_catalog_job,
     upsert_catalog_job,
 )
+from src.catalog_sync import sync_user_jobs
+from src.config_store import save_collection
 from src.crawler.filters import normalize_job
 from src.db import connect, create_user, get_application_events, get_job, url_hash
-from src.posting_age import posting_age_days, reject_stale_postings
+from src.posting_age import catalog_seen_after, posting_age_days, reject_stale_postings
 from tests.helpers import TempDBTestCase
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=timezone.utc)
@@ -98,6 +101,53 @@ class RejectStalePostingsTests(TempDBTestCase):
         with mock.patch("src.posting_age.get_config", return_value={"pipeline": {"max_posting_age_days": 5}}):
             stats = reject_stale_postings(user_id=self.uid, now=NOW)
         self.assertEqual(stats["rejected"], 2)
+
+
+class AgeCutoffTests(TempDBTestCase):
+    """Stages before matching skip catalog jobs that can only be rejected."""
+
+    def setUp(self):
+        super().setUp()
+        self.uid = create_user("cutoff@test.com", display_name="Cutoff")["id"]
+        now = datetime.now(timezone.utc)
+        with connect() as conn:
+            for cid, seen_days in ((1, 30), (2, 1), (3, 2)):
+                conn.execute(
+                    "INSERT INTO catalog_jobs (id, url_hash, title, url, first_seen, status)"
+                    " VALUES (?, ?, 'Engineer', ?, ?, 'active')",
+                    (cid, f"c{cid}", f"https://example.com/{cid}", (now - timedelta(days=seen_days)).isoformat()),
+                )
+
+    def _set_limit(self, days: int, user_id: int | None = None) -> None:
+        save_collection("pipeline", {"max_posting_age_days": days}, user_id=user_id or self.uid)
+
+    def test_sync_skips_jobs_first_seen_before_the_limit(self):
+        self._set_limit(7)
+        self.assertEqual(sync_user_jobs(user_id=self.uid), 2)
+        with connect() as conn:
+            synced = {r[0] for r in conn.execute("SELECT catalog_job_id FROM user_jobs")}
+        self.assertEqual(synced, {2, 3})
+
+    def test_enrich_skips_aged_jobs_and_serves_waiting_queue_first(self):
+        self._set_limit(7)
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO user_jobs (user_id, catalog_job_id, status) VALUES (?, 3, 'new')", (self.uid,)
+            )
+        ids = [j["id"] for j in get_catalog_jobs_needing_enrichment(limit=10, seen_after=catalog_seen_after())]
+        self.assertEqual(ids, [3, 2])
+
+    def test_catalog_cutoff_uses_loosest_user_limit(self):
+        other = create_user("other@test.com", display_name="Other")["id"]
+        self._set_limit(7)
+        self._set_limit(60, other)
+        self.assertEqual(len(get_catalog_jobs_needing_enrichment(limit=10, seen_after=catalog_seen_after())), 3)
+
+    def test_any_user_with_filter_off_disables_catalog_cutoff(self):
+        other = create_user("off@test.com", display_name="Off")["id"]
+        self._set_limit(7)
+        self._set_limit(0, other)
+        self.assertIsNone(catalog_seen_after())
 
 
 class CatalogPostingDatesTests(TempDBTestCase):

@@ -2,6 +2,10 @@
 {% from "partials/ui_macros.html" import status_badge %}
 {% block title %}Jobs — Job Crawler{% endblock %}
 {% block content %}
+{% macro sort_th(key, label) %}
+{% set next_dir = "asc" if (sort == key and dir == "desc") else "desc" %}
+<th class="px-4 py-3"><a href="/jobs?sort={{ key }}&dir={{ next_dir }}{% if filter_status %}&status={{ filter_status | urlencode }}{% endif %}{% if filter_min_score %}&min_score={{ filter_min_score | urlencode }}{% endif %}" class="hover:text-brand">{{ label }}{% if sort == key %} {{ "▲" if dir == "asc" else "▼" }}{% endif %}</a></th>
+{% endmacro %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
   <h2 class="text-2xl font-bold text-stone-900 dark:text-stone-100">Jobs</h2>
   <div class="flex flex-wrap gap-2 items-center">
@@ -61,11 +65,12 @@
   <table class="w-full text-sm">
     <thead class="bg-stone-50 dark:bg-stone-800/50 text-left text-xs text-stone-500 uppercase">
       <tr>
-        <th class="px-4 py-3">Title</th>
-        <th class="px-4 py-3">Company</th>
-        <th class="px-4 py-3">Score</th>
-        <th class="px-4 py-3">Vector</th>
-        <th class="px-4 py-3">Status</th>
+        {{ sort_th("title", "Title") }}
+        {{ sort_th("company", "Company") }}
+        {{ sort_th("score", "Score") }}
+        {{ sort_th("vector", "Vector") }}
+        {{ sort_th("status", "Status") }}
+        {{ sort_th("first_seen", "Added") }}
       </tr>
     </thead>
     <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
@@ -84,6 +89,7 @@
         <td class="px-4 py-3">{{ j.match_score|int if j.match_score is not none else '—' }}</td>
         <td class="px-4 py-3">{% if j.vector_score is not none %}{{ '%.2f'|format(j.vector_score) }}{% else %}—{% endif %}</td>
         <td class="px-4 py-3">{{ status_badge(j.status) }}</td>
+        <td class="px-4 py-3 text-stone-500 dark:text-stone-400">{{ (j.first_seen or "")[:10] or "—" }}</td>
       </tr>
       {% endfor %}
     </tbody>

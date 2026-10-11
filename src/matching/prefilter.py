@@ -220,13 +220,18 @@ def prefilter_all(limit: int = 500, user_id: int | None = None) -> dict[str, int
     if not cfg.get("vector_prefilter_enabled", True):
         return {"scored": 0, "skipped": 0}
 
-    jobs = get_jobs_by_status("new", limit=limit, user_id=uid)
+    # Select only jobs that still need a score. Filtering in Python after a
+    # LIMIT let already-scored and undescribed jobs fill the window, so jobs
+    # enriched later were never reached.
+    jobs = get_jobs_by_status(
+        "new", limit=limit, user_id=uid, require_description=True, unscored_only=True
+    )
+    if not jobs:
+        return {"scored": 0, "skipped": 0}
     batch = PrefilterBatch.build(uid)
     scored = 0
     skipped = 0
     for job in jobs:
-        if job.get("vector_score") is not None:
-            continue
         result = prefilter_job(job["id"], user_id=uid, context=batch)
         if result is None:
             continue

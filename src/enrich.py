@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from bs4 import BeautifulSoup
@@ -12,7 +13,8 @@ from src.config import get_config
 from src.crawler.ats_detect import is_company_job_site
 from src.crawler.http import get
 from src.crawler.posted_date import extract_json_ld_date_posted, normalize_posted_date
-from src.catalog_db import get_catalog_jobs_needing_enrichment, update_catalog_job
+from src.catalog_db import expire_catalog_jobs, get_catalog_jobs_needing_enrichment, update_catalog_job
+from src.posting_age import catalog_seen_after
 
 
 def _extract_text(html: str, url: str) -> str:
@@ -89,9 +91,23 @@ def _company_posting_date(url: str, html: str) -> dict:
     return {}
 
 
-def enrich_jobs(limit: int = 100, delay: float | None = None, user_id: int | None = None) -> int:
+# A company's own ATS page (Lever, Greenhouse, ...) answers these only once
+# the posting is taken down; other hosts may use them for bot blocking.
+_CLOSED_STATUSES = (404, 410)
+
+# Shorter than the crawler default: a batch of dead hosts at 15s each
+# stalled the whole pipeline run.
+FETCH_TIMEOUT_SECONDS = 8
+
+
+def enrich_jobs(
+    limit: int = 100,
+    delay: float | None = None,
+    user_id: int | None = None,
+    log_fn: Callable[[str], None] = print,
+) -> int:
     delay = delay if delay is not None else get_config().get("pipeline", {}).get("enrich_delay_seconds", 1.5)
-    jobs = get_catalog_jobs_needing_enrichment(limit=limit)
+    jobs = get_catalog_jobs_needing_enrichment(limit=limit, seen_after=catalog_seen_after())
     count = 0
     for job in jobs:
         url = job.get("url", "")
@@ -106,19 +122,25 @@ def enrich_jobs(limit: int = 100, delay: float | None = None, user_id: int | Non
             update_catalog_job(job["id"], **fields)
             continue
         try:
-            r = get(url)
+            r = get(url, timeout=FETCH_TIMEOUT_SECONDS)
             if r.status_code != 200:
                 update_catalog_job(job["id"], **fields)
+                if r.status_code in _CLOSED_STATUSES and is_company_job_site(url):
+                    expire_catalog_jobs([job["id"]])
+                    log_fn(f"  [enrich] catalog {job['id']} closed ({r.status_code}): {url[:60]}")
                 continue
             fields.update(_company_posting_date(url, r.text))
             if not job.get("description_full"):
                 full = _extract_text(r.text, url) or job.get("description_short") or ""
                 if full:
                     fields["description_full"] = full
+                    fields["embed_content_hash"] = None  # re-embed on the new text
                     count += 1
             update_catalog_job(job["id"], **fields)
             time.sleep(delay)
         except Exception as e:
-            print(f"  [enrich] catalog {job['id']} {url[:60]}: {e}")
-    print(f"  Enriched {count} catalog job descriptions")
+            # Record the attempt so the job rotates to the back of the queue.
+            update_catalog_job(job["id"], **fields)
+            log_fn(f"  [enrich] catalog {job['id']} {url[:60]}: {e}")
+    log_fn(f"  Enriched {count} catalog job descriptions")
     return count
