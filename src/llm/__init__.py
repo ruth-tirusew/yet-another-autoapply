@@ -105,12 +105,14 @@ def chat_json(
         return extract_json(content)
     except (ValueError, json.JSONDecodeError):
         retry_system = (system + "\nReturn ONLY a single valid JSON object. No markdown, no prose.").strip()
+        # A reply cut off at the token cap is the usual cause, so retry with more room.
+        retry_options = {**json_options, "num_predict": min(num_predict * 2, 16384)}
         content = chat(
             prompt + "\n\nRespond with raw JSON only.",
             system=retry_system,
             model=model,
             schema=schema,
-            options=json_options,
+            options=retry_options,
         )
         try:
             return extract_json(content)

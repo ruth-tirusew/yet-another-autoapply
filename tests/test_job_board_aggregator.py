@@ -61,6 +61,31 @@ SAMPLE_JOBS = [
 
 
 class JobBoardAggregatorTests(unittest.TestCase):
+    def setUp(self):
+        # The cutoff comes from users' posting-age settings; fixtures use fixed dates.
+        patcher = patch(
+            "src.crawler.adapters.job_board_aggregator.catalog_seen_after", return_value=None
+        )
+        self.mock_cutoff = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_fetch_skips_postings_older_than_the_age_limit(self):
+        self.mock_cutoff.return_value = "2026-07-01T00:00:00+00:00"
+        adapter = JobBoardAggregatorAdapter(
+            {"id": "x", "name": "Job Board Aggregator", "adapter": "job_board_aggregator",
+             "enabled": True, "max_chunks": 1, "max_jobs": 10}
+        )
+        manifest_resp = MagicMock()
+        manifest_resp.json.return_value = {"chunks": ["jobs_chunk_0.json.gz"]}
+        chunk_resp = MagicMock()
+        chunk_resp.content = gzip.compress(json.dumps(SAMPLE_JOBS).encode())
+        with patch("src.crawler.adapters.job_board_aggregator.get") as mock_get, patch(
+            "src.crawler.adapters.job_board_aggregator.get_catalog_url_hashes", return_value=set()
+        ):
+            mock_get.side_effect = [manifest_resp, chunk_resp]
+            jobs = adapter.fetch()
+        self.assertEqual(jobs, [])  # the only qualifying fixture was first seen 2026-06-01
+
     def test_chunk_window_rotates_without_dropping(self):
         chunks = [f"jobs_chunk_{i}.json.gz" for i in range(10)]
         selected = _chunk_window(chunks, 3, rotate=True)

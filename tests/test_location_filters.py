@@ -205,6 +205,21 @@ class LocationParsingTests(unittest.TestCase):
     def test_remote_in_other_languages_still_worldwide(self):
         self.assertTrue(is_worldwide("Remoto"))
 
+    def test_us_state_qualifiers_are_us_restricted(self):
+        for loc in ("Remote (Any State)", "Remote-MO", "Remote - TX"):
+            with self.subTest(location=loc):
+                parsed = parse_job_location(loc)
+                self.assertFalse(is_worldwide(loc))
+                self.assertEqual(parsed.allowed_country_codes, frozenset({"US"}))
+
+    def test_description_country_header_restricts_a_bare_location(self):
+        parsed = parse_job_location(
+            "Brazil Sao Paulo - Remote", "Location: Brazil Sao Paulo - Remote\nCountry: Brazil\n\nJob"
+        )
+        self.assertFalse(parsed.is_worldwide)
+        self.assertEqual(parsed.allowed_country_codes, frozenset({"BR"}))
+        self.assertFalse(is_worldwide("Remote", "Country: United States of America\nJob"))
+
 
 if __name__ == "__main__":
     unittest.main()

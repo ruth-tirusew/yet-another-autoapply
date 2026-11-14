@@ -76,7 +76,6 @@ def main() -> None:
             prefilter=True,
             match=False,
             generate=False,
-            export=False,
             user_id=uid,
         )
 

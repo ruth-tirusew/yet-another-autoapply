@@ -19,6 +19,7 @@ from src.crawler.filters import is_relevant, normalize_job
 from src.crawler.http import get
 from src.crawler.posted_date import normalize_posted_date
 from src.db import url_hash
+from src.posting_age import catalog_seen_after
 
 DEFAULT_BASE_URL = "https://feashliaa.github.io/job-board-data/data/chunks"
 
@@ -59,6 +60,8 @@ class JobBoardAggregatorAdapter(BaseAdapter):
         # whether any particular user has it in their per-user job list yet.
         existing_hashes = get_catalog_url_hashes() if skip_existing else set()
         skipped_existing = 0
+        skipped_stale = 0
+        stale_before = catalog_seen_after()
         # skip_existing keeps an already-known URL out of `jobs`, so it
         # never reaches upsert_job and its last_seen would otherwise freeze
         # at whenever it was first crawled — see touch_catalog_last_seen.
@@ -103,6 +106,11 @@ class JobBoardAggregatorAdapter(BaseAdapter):
                 )
                 if not job:
                     continue
+                # Older than the posting-age limit: it would only be rejected
+                # after sync, and meanwhile it eats the max_jobs budget.
+                if stale_before and (job.get("first_seen") or "") and job["first_seen"] < stale_before:
+                    skipped_stale += 1
+                    continue
                 url = job["url"]
                 uh = url_hash(url)
                 if skip_existing and uh in existing_hashes:
@@ -126,6 +134,8 @@ class JobBoardAggregatorAdapter(BaseAdapter):
             lower_catalog_first_seen(first_seen_by_hash)
 
         suffix = f", {skipped_existing} already in DB" if skipped_existing else ""
+        if skipped_stale:
+            suffix += f", {skipped_stale} older than the posting-age limit"
         print(f"  {label}: {len(jobs)} new (from {len(selected)}/{len(chunks)} chunks{suffix})")
         return jobs
 

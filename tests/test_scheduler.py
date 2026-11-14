@@ -65,7 +65,7 @@ class SchedulerTests(unittest.TestCase):
                 mock.call.sync(user_id=1),
                 mock.call.platform(crawl=False, enrich=True, embed=True),
                 mock.call.user(
-                    sync=False, prefilter=True, match=True, generate=False, export=False, user_id=1
+                    sync=False, prefilter=True, match=True, generate=False, user_id=1
                 ),
             ],
         )

@@ -34,7 +34,7 @@ from src.web.services.job_generator import (
     start_job_generate,
 )
 from src.web.services.job_scorer import get_job_score_state, is_job_scoring, start_job_score
-from src.web.services.pipeline_runner import is_busy, start_run
+from src.web.services.pipeline_runner import is_busy, run_state_dict, start_run
 from src.web.services.sse import status_stream
 from src.web.services.ui_helpers import parse_apply_result
 
@@ -55,14 +55,27 @@ def score_jobs_batch(
             return HTMLResponse(f'<p class="text-red-600 text-sm">{e}</p>', status_code=409)
         return RedirectResponse(f"/jobs?score_error={e}", status_code=303)
     if request.headers.get("HX-Request"):
-        from src.web.services.pipeline_runner import run_state_dict
-
-        return render(
-            request,
-            "partials/score_batch_status.html",
-            {"state": run_state_dict(user["id"]), "redirect": "/jobs"},
-        )
+        return _score_batch_partial(request, user)
     return RedirectResponse("/jobs?scoring=1", status_code=303)
+
+
+def _score_batch_partial(request: Request, user: dict):
+    return render(
+        request,
+        "partials/score_batch_status.html",
+        {"state": run_state_dict(user["id"]), "redirect": "/jobs"},
+    )
+
+
+@router.get("/stream/score-batch-status")
+def score_batch_status_stream(request: Request, user: dict = Depends(require_user)):
+    # Its own stream: the pipeline-status one renders the full run log, which
+    # would replace this compact box on the first update.
+    return status_stream(
+        request,
+        is_running=lambda: run_state_dict(user["id"])["running"],
+        render_state=lambda: _score_batch_partial(request, user),
+    )
 
 
 @router.get("/partials/job/{job_id}/generate-status")

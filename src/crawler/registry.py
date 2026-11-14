@@ -6,7 +6,6 @@ from typing import Any
 
 from src.crawler.adapters.ashby import AshbyAdapter
 from src.crawler.adapters.base import BaseAdapter
-from src.crawler.adapters.ever_jobs import EverJobsAdapter
 from src.crawler.adapters.greenhouse import GreenhouseAdapter
 from src.crawler.adapters.job_board_aggregator import JobBoardAggregatorAdapter
 from src.crawler.adapters.json_api import JsonApiAdapter
@@ -26,7 +25,6 @@ ADAPTERS: dict[str, type[BaseAdapter]] = {
     "rss": RssAdapter,
     "json_api": JsonApiAdapter,
     "legacy": LegacyAdapter,
-    "ever_jobs": EverJobsAdapter,
     "job_board_aggregator": JobBoardAggregatorAdapter,
     "target_companies": TargetCompaniesAdapter,
 }

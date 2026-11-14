@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from src.crawler.export import EXPORT_FILENAME, XLSX_MEDIA_TYPE, export_excel_bytes
 from src.db import get_pipeline_readiness
 from src.web.auth.deps import require_user
 from src.web.deps import render
@@ -36,7 +37,7 @@ def pipeline_page(request: Request):
 def pipeline_run(
     request: Request,
     user: dict = Depends(require_user),
-    stages: str = Form("crawl,enrich,embed,sync,prefilter,match,generate,export"),
+    stages: str = Form("crawl,sync,enrich,embed,prefilter,match,generate"),
 ):
     stage_list = [s.strip() for s in stages.split(",") if s.strip()]
     try:
@@ -59,6 +60,17 @@ def pipeline_run(
             "stages": pipeline_stages(readiness),
             "health": pipeline_health(readiness, state),
         },
+    )
+
+
+@router.get("/export/jobs.xlsx")
+def export_jobs(user: dict = Depends(require_user)):
+    """Build the workbook on request and send it as a download; nothing is
+    written to the server's disk."""
+    return Response(
+        export_excel_bytes(user["id"]),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{EXPORT_FILENAME}"'},
     )
 
 

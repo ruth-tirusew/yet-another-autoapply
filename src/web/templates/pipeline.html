@@ -23,11 +23,12 @@
     </div>
     <div class="flex items-center gap-2">
       <form id="run-all-form" hx-post="/pipeline/run" hx-target="#pipeline-status" hx-swap="outerHTML">
-        <input type="hidden" name="stages" value="crawl,sync,enrich,embed,prefilter,match,generate,export">
+        <input type="hidden" name="stages" value="crawl,sync,enrich,embed,prefilter,match,generate">
         <button type="button" onclick="confirmRunAll()" class="px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-opacity
           {% if busy %}bg-stone-100 text-stone-400 dark:bg-stone-800 dark:text-stone-500{% else %}bg-brand text-white hover:opacity-90{% endif %}"
           {% if busy %}disabled{% endif %}>Run all stages</button>
       </form>
+      <a href="/export/jobs.xlsx" download class="px-4 py-2 rounded-lg text-sm font-medium border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800">Download Excel</a>
       {% if busy %}<span class="text-sm text-blue-600 dark:text-blue-400 animate-pulse">Running…</span>{% endif %}
     </div>
   </div>
@@ -41,7 +42,7 @@
 <script>
 function confirmRunAll() {
   const msg = 'Run full pipeline?\n\n' +
-    'Crawl → Enrich → Embed → Sync → Prefilter → Match → Generate → Export';
+    'Crawl → Sync → Enrich → Embed → Prefilter → Match → Generate';
   if (confirm(msg)) {
     htmx.trigger('#run-all-form', 'submit');
   }

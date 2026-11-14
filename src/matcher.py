@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import threading
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from src.catalog_db import sync_target_company_watchlist
 from src.config import get_config
 from src.crawler.filters import candidate_country_code, is_job_eligible, parse_job_location
 from src.crawler.location import candidate_matches_location
+from src.enrich import is_stub_description
 from src.db import connect, get_job, get_jobs_by_status, get_profile, log_application_event, update_job
 from src.hiring_agent_bridge import format_evaluation_for_match, resume_to_text
 from src.llm import chat_json, render_template
@@ -304,7 +306,8 @@ def match_all(
             if vs is not None and vs < vector_llm_min:
                 stats["skipped_vector"] += 1
                 continue
-        if not (job.get("description_full") or job.get("description_short")):
+        desc = job.get("description_full") or job.get("description_short") or ""
+        if is_stub_description(desc):
             stats["skipped_no_desc"] += 1
             continue
         to_match.append(job)
@@ -339,7 +342,9 @@ def match_all(
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = [
-            executor.submit(_match_one, index, job)
+            # Workers don't inherit the tenant ContextVar; without a copy the
+            # config lookup falls back to platform settings (wrong model).
+            executor.submit(contextvars.copy_context().run, _match_one, index, job)
             for index, job in enumerate(to_match, start=1)
         ]
         for future in as_completed(futures):
@@ -390,7 +395,8 @@ def count_matchable_new_jobs(user_id: int | None = None) -> int:
             JOIN catalog_jobs cj ON cj.id = uj.catalog_job_id
             WHERE uj.user_id = ? AND uj.status = 'new'
               AND (
-                (cj.description_full IS NOT NULL AND cj.description_full != '')
+                (cj.description_full IS NOT NULL AND cj.description_full != ''
+                  AND cj.description_full NOT LIKE '{{"%')
                 OR (cj.description_short IS NOT NULL AND cj.description_short != '')
               ){extra}
             """,

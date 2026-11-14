@@ -9,7 +9,6 @@ from __future__ import annotations
 from src.config import get_config
 from src.catalog_sync import sync_user_jobs
 from src.cover_letter import generate_cover_letter
-from src.crawler.export import export_excel
 from src.crawler.orchestrator import crawl_all
 from src.db import get_jobs_by_status, init_db
 from src.enrich import enrich_jobs
@@ -60,7 +59,6 @@ def run_user_stages(
     prefilter: bool = True,
     match: bool = True,
     generate: bool = True,
-    export: bool = True,
     user_id: int | None = None,
 ) -> None:
     cfg = get_config()
@@ -125,17 +123,12 @@ def run_user_stages(
             except Exception as e:
                 print(f"  [generate] job {job['id']}: {e}")
 
-    if export:
-        print("\n── Export Excel ──")
-        export_excel(user_id=user_id)
-
 
 def run_pipeline(
     crawl: bool = True,
     enrich: bool = True,
     match: bool = True,
     generate: bool = True,
-    export: bool = True,
     embed: bool = True,
     sync: bool = True,
     prefilter: bool = True,
@@ -151,7 +144,6 @@ def run_pipeline(
         prefilter=prefilter,
         match=match,
         generate=generate,
-        export=export,
         user_id=user_id,
     )
     print("\nPipeline complete.")

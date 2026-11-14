@@ -61,7 +61,6 @@ def test_health_reaches_100_when_every_stage_is_complete():
         "jobs_scored": 2,
         "jobs_queued": 1,
         "jobs_needing_enrich": 0,
-        "exported": True,
     }
     assert pipeline_health(readiness)["percent"] == 100
 
@@ -73,3 +72,40 @@ def test_requested_stages_run_in_pipeline_order():
         run = start_run(["match", "enrich", "sync", "crawl"], user_id=987654)
     assert run.stages_requested == ["crawl", "sync", "enrich", "match"]
     assert thread.call_args.kwargs["args"][0] == ["crawl", "sync", "enrich", "match"]
+
+
+def test_score_batch_stream_renders_the_compact_box(auth_client):
+    resp = auth_client.get("/stream/score-batch-status")
+    assert resp.status_code == 200
+    assert 'id="score-batch-status"' in resp.text
+    assert 'id="pipeline-status"' not in resp.text
+
+
+def test_score_batch_box_connects_to_its_own_stream():
+    from pathlib import Path
+
+    template = Path("src/web/templates/partials/score_batch_status.html").read_text()
+    assert "/stream/score-batch-status" in template
+    assert "/stream/pipeline-status" not in template
+
+
+def test_export_downloads_workbook_without_writing_to_disk(auth_client, tmp_path):
+    import io
+
+    from openpyxl import load_workbook
+
+    with mock.patch("src.settings.DATA_DIR", tmp_path):
+        resp = auth_client.get("/export/jobs.xlsx")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert resp.headers["content-disposition"] == 'attachment; filename="jobs_results.xlsx"'
+    assert load_workbook(io.BytesIO(resp.content)).sheetnames == ["All Jobs", "Summary"]
+    assert not list(tmp_path.rglob("*.xlsx"))
+
+
+def test_export_is_not_a_pipeline_stage():
+    from src.web.services.pipeline_runner import STAGES
+
+    assert "export" not in STAGES

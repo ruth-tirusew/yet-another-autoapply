@@ -19,7 +19,7 @@ def start_scheduler() -> None:
         set_tenant_user_id(1)
         run_sync_stage(user_id=1)
         run_platform_stages(crawl=False, enrich=True, embed=True)
-        run_user_stages(sync=False, prefilter=True, match=True, generate=False, export=False, user_id=1)
+        run_user_stages(sync=False, prefilter=True, match=True, generate=False, user_id=1)
 
     scheduler = BlockingScheduler()
     scheduler.add_job(_job, "interval", hours=hours, id="pipeline")

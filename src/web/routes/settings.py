@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from src.config_store import get_all_collections
-from src.keywords import INCLUDE_GROUPS, build_search_query
+from src.keywords import INCLUDE_GROUPS
 from src.llm.catalog import PROVIDER_MODELS
 from src.settings import get_config
 from src.tenant import get_tenant_user_id
@@ -97,7 +97,6 @@ def _panel_context(tab: str, request: Request | None = None) -> dict:
     elif tab == "cover_letter":
         ctx["cover_letter"] = raw.get("cover_letter", {})
     elif tab == "integrations":
-        ctx["ever_jobs"] = raw.get("ever_jobs", {})
         ctx["scheduler"] = raw.get("scheduler", {})
         ctx["source_discovery"] = raw.get("source_discovery", {})
     return ctx
@@ -281,40 +280,12 @@ async def save_cover_letter_settings(request: Request):
     return Response(headers={"HX-Trigger": "configSaved"})
 
 
-@router.get("/settings/preview/search-query")
-async def preview_search_query(request: Request):
-    mode = request.query_params.get("ever_jobs_search_mode", "auto")
-    manual = request.query_params.get("ever_jobs_search_term", "")
-    if mode == "manual":
-        query = manual.strip()
-    else:
-        raw = _raw_for_panel().get("ever_jobs", {})
-        groups = raw.get("search_groups") or ["stack", "roles", "frameworks"]
-        query = build_search_query(groups)
-    return render(
-        request,
-        "partials/search_query_preview.html",
-        {"preview_query": query, "preview_mode": mode},
-    )
-
-
 @router.post("/settings/save/integrations")
 async def save_integrations(request: Request):
     form = await request.form()
-    raw_ej = _raw_for_panel().get("ever_jobs", {})
     raw_sd = _raw_for_panel().get("source_discovery", {})
     save_integrations_config(
         {
-            "ever_jobs": {
-                "enabled": form.get("ever_jobs_enabled") == "true",
-                "api_url": form.get("ever_jobs_api_url", ""),
-                "search_mode": form.get("ever_jobs_search_mode", "auto"),
-                "search_term": form.get("ever_jobs_search_term", ""),
-                "search_groups": raw_ej.get("search_groups", ["stack", "roles", "frameworks"]),
-                "is_remote": True,
-                "results_wanted": int(form.get("ever_jobs_results_wanted", 30)),
-                "site_type": raw_ej.get("site_type", []),
-            },
             "scheduler": {
                 "enabled": form.get("scheduler_enabled") == "true",
                 "crawl_interval_hours": int(form.get("crawl_interval_hours", 8)),

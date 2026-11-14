@@ -21,7 +21,6 @@ COLLECTION_NAMES = [
     "auto_apply",
     "cover_letter",
     "hiring_agent",
-    "ever_jobs",
     "scheduler",
     "source_discovery",
     "filters",
@@ -145,19 +144,6 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         # resume's own headline (basics.label).
         "target_role": "",
     },
-    "ever_jobs": {
-        "enabled": False,
-        "api_url": "http://localhost:3001",
-        "search_mode": "auto",
-        "search_term": "",
-        "search_groups": ["stack", "roles", "frameworks"],
-        "is_remote": True,
-        "results_wanted": 30,
-        "site_type": [
-            "remoteok", "remotive", "jobicy", "himalayas", "arbeitnow",
-            "weworkremotely", "fourdayweek", "golangjobs",
-        ],
-    },
     "scheduler": {"enabled": False, "crawl_interval_hours": 8},
     "source_discovery": {
         "awesome_job_boards_url": "https://raw.githubusercontent.com/tramcar/awesome-job-boards/master/README.md",
@@ -238,7 +224,6 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     pipeline = raw.get("pipeline", {})
     auto = raw.get("auto_apply", {})
     models = raw.get("models", {})
-    ever = raw.get("ever_jobs", {})
 
     cfg = copy.deepcopy(raw)
     cfg["match_threshold"] = int(pipeline.get("match_threshold", 70))
@@ -256,8 +241,6 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     cfg["ollama_host"] = models.get("ollama_host", "http://localhost:11434")
     cfg["ollama_think"] = bool(models.get("ollama_think", False))
     cfg["llm_provider"] = models.get("provider", "ollama")
-    cfg["ever_jobs_url"] = ever.get("api_url", "http://localhost:3001")
-    cfg["ever_jobs_enabled"] = bool(ever.get("enabled", False))
     if "output" not in cfg:
         cfg["output"] = {"excel": "jobs_results.xlsx"}
     return cfg

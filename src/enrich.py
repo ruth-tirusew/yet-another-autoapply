@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import time
 from collections.abc import Callable
@@ -15,6 +16,79 @@ from src.crawler.http import get
 from src.crawler.posted_date import extract_json_ld_date_posted, normalize_posted_date
 from src.catalog_db import expire_catalog_jobs, get_catalog_jobs_needing_enrichment, update_catalog_job
 from src.posting_age import catalog_seen_after
+
+
+_CLOSED_STATUSES = (404, 410)
+_WORKDAY_JOB_URL = re.compile(
+    r"https?://(?P<host>(?P<tenant>[^./]+)\.wd\d+\.myworkdayjobs\.com)/"
+    r"(?:[a-z]{2}-[A-Z]{2}/)?(?P<site>[^/]+)/job/(?P<rest>[^?#]+)"
+)
+_MIN_DESCRIPTION_CHARS = 200
+
+
+def is_stub_description(text: str | None) -> bool:
+    """True for text that isn't a posting: a JSON redirect/widget stub or a few words.
+
+    Single-page-app job sites (Workday) answer a plain GET with a JSON redirect
+    that scraping would otherwise store as the description and get scored.
+    """
+    text = (text or "").strip()
+    return len(text) < _MIN_DESCRIPTION_CHARS or text.startswith(("{\"", "[{"))
+
+
+def _workday_lookup(url: str) -> tuple[str, bool]:
+    """(text, closed) from a Workday posting's public CXS JSON endpoint.
+
+    ``closed`` is True when the endpoint says the posting is gone (404/410);
+    text is "" when it is unavailable for any other reason.
+    """
+    m = _WORKDAY_JOB_URL.match(url)
+    if not m:
+        return "", False
+    api = f"https://{m['host']}/wday/cxs/{m['tenant']}/{m['site']}/job/{m['rest']}"
+    r = get(api, timeout=FETCH_TIMEOUT_SECONDS)
+    if r.status_code in _CLOSED_STATUSES:
+        return "", True
+    if r.status_code != 200:
+        return "", False
+    info = (r.json() or {}).get("jobPostingInfo") or {}
+    html = info.get("jobDescription") or ""
+    text = BeautifulSoup(html, "lxml").get_text(separator="\n", strip=True)
+    country = (info.get("country") or {}).get("descriptor")
+    location = info.get("location")
+    header = "\n".join(p for p in (f"Location: {location}" if location else "", f"Country: {country}" if country else "") if p)
+    return (f"{header}\n\n{text}".strip()[:15000] if text else ""), False
+
+
+def _workday_description(url: str) -> str:
+    """Workday posting text ("" if unavailable or closed)."""
+    return _workday_lookup(url)[0]
+
+
+_GH_JID = re.compile(r"[?&]gh_jid=(\d+)")
+
+
+def _greenhouse_lookup(url: str, company: str) -> tuple[str, bool]:
+    """(text, closed) for a company-site link carrying ``gh_jid``.
+
+    Those pages render the posting with JavaScript, so a plain fetch returns
+    no description. Greenhouse's public board API has it, keyed by the board
+    token, which for these listings is the company name squashed to a slug.
+    """
+    m = _GH_JID.search(url)
+    token = re.sub(r"[^a-z0-9]", "", (company or "").lower())
+    if not m or not token:
+        return "", False
+    r = get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{m.group(1)}", timeout=FETCH_TIMEOUT_SECONDS)
+    if r.status_code in _CLOSED_STATUSES:
+        return "", True
+    if r.status_code != 200:
+        return "", False
+    data = r.json() or {}
+    text = BeautifulSoup(html.unescape(data.get("content") or ""), "lxml").get_text(separator="\n", strip=True)
+    location = (data.get("location") or {}).get("name")
+    header = f"Location: {location}" if location else ""
+    return (f"{header}\n\n{text}".strip()[:15000] if text else ""), False
 
 
 def _extract_text(html: str, url: str) -> str:
@@ -93,7 +167,6 @@ def _company_posting_date(url: str, html: str) -> dict:
 
 # A company's own ATS page (Lever, Greenhouse, ...) answers these only once
 # the posting is taken down; other hosts may use them for bot blocking.
-_CLOSED_STATUSES = (404, 410)
 
 # Shorter than the crawler default: a batch of dead hosts at 15s each
 # stalled the whole pipeline run.
@@ -122,6 +195,22 @@ def enrich_jobs(
             update_catalog_job(job["id"], **fields)
             continue
         try:
+            if not job.get("description_full"):
+                api_text, api_closed = _workday_lookup(url)
+                if not api_text and not api_closed:
+                    api_text, api_closed = _greenhouse_lookup(url, job.get("company", ""))
+                if api_closed:
+                    update_catalog_job(job["id"], **fields)
+                    expire_catalog_jobs([job["id"]])
+                    log_fn(f"  [enrich] catalog {job['id']} closed (ATS API 404): {url[:60]}")
+                    continue
+                if not is_stub_description(api_text):
+                    fields["description_full"] = api_text
+                    fields["embed_content_hash"] = None
+                    update_catalog_job(job["id"], **fields)
+                    count += 1
+                    time.sleep(delay)
+                    continue
             r = get(url, timeout=FETCH_TIMEOUT_SECONDS)
             if r.status_code != 200:
                 update_catalog_job(job["id"], **fields)
@@ -131,7 +220,11 @@ def enrich_jobs(
                 continue
             fields.update(_company_posting_date(url, r.text))
             if not job.get("description_full"):
-                full = _extract_text(r.text, url) or job.get("description_short") or ""
+                full = _extract_text(r.text, url)
+                if is_stub_description(full):
+                    full = job.get("description_short") or ""
+                    if is_stub_description(full):
+                        full = ""
                 if full:
                     fields["description_full"] = full
                     fields["embed_content_hash"] = None  # re-embed on the new text

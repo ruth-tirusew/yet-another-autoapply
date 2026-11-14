@@ -43,10 +43,6 @@ def user_data_dir(user_id: int) -> Path:
     return DATA_DIR / "users" / str(user_id)
 
 
-def user_export_path(user_id: int) -> Path:
-    return user_data_dir(user_id) / "jobs_results.xlsx"
-
-
 def user_profile_dir(user_id: int) -> Path:
     return user_data_dir(user_id) / "profile"
 
@@ -99,11 +95,6 @@ def get_sources() -> list[dict[str, Any]]:
         return _sources_cache[key]
 
     static = [s for s in list_sources(key) if s.get("enabled", True)]
-    cfg = get_config()
-    if cfg.get("ever_jobs_enabled"):
-        for s in static:
-            if s.get("adapter") == "ever_jobs":
-                s["enabled"] = True
     result = merge_discovered_sources(static)
     _sources_cache[key] = result
     return result

@@ -10,7 +10,6 @@ from typing import Any
 
 from src.config import get_config
 from src.cover_letter import CoverLetterSkipped, generate_cover_letter
-from src.crawler.export import export_excel
 from src.crawler.orchestrator import crawl_all
 from src.catalog_sync import sync_user_jobs
 from src.db import count_jobs_by_status, get_jobs_by_status, init_db, save_pipeline_run
@@ -22,7 +21,7 @@ from src.tenant import resolve_user_id, set_tenant_user_id
 
 # Sync runs right after crawl so stale postings are rejected and fresh ones
 # are in the queue before enrich/embed choose what to work on.
-STAGES = ["crawl", "sync", "enrich", "embed", "prefilter", "match", "generate", "export"]
+STAGES = ["crawl", "sync", "enrich", "embed", "prefilter", "match", "generate"]
 
 STAGE_DESCRIPTIONS = {
     "crawl": "Crawl platform job catalog from enabled sources",
@@ -32,7 +31,6 @@ STAGE_DESCRIPTIONS = {
     "prefilter": "Vector pre-filter before LLM matching",
     "match": "Score jobs against your profile (ATS)",
     "generate": "Tailor CVs and cover letters for queued jobs",
-    "export": "Write jobs_results.xlsx",
 }
 
 
@@ -208,11 +206,6 @@ def _run_stage(stage: str, user_id: int) -> None:
             message=f"Generated {generated} · skipped {skipped}",
         )
         _log(user_id, "Generate complete.")
-    elif stage == "export":
-        _log(user_id, "Exporting Excel…")
-        export_excel(user_id=user_id)
-        _stage_summary(user_id, "export", message="Excel exported")
-        _log(user_id, "Export complete.")
     else:
         raise ValueError(f"Unknown stage: {stage}")
 

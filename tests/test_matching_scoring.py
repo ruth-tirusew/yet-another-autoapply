@@ -150,6 +150,24 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(rec, "skip")
         self.assertIn("required items", reason)
 
+    def test_trivially_met_musts_do_not_rescue_missing_technical_musts(self):
+        verdicts = [
+            verdict("r1", "must", "missing"),
+            verdict("r2", "must", "missing"),
+            verdict("r3", "must", "partial"),
+            verdict("r4", "must", "met", "education"),
+            verdict("r5", "must", "met", "other"),
+        ]
+        rec, reason = derive_recommendation(
+            overall=77,
+            verdicts=verdicts,
+            role_fit=compute_role_fit(posting_seniority="senior", candidate_seniority="senior"),
+            threshold=70,
+            role_fit_min=15,
+        )
+        self.assertEqual(rec, "skip")
+        self.assertIn("required items", reason)
+
     def test_strong_match_applies(self):
         rec, _ = derive_recommendation(
             overall=85,

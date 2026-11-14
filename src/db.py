@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from src import settings
 from src.crawler.filters import normalize_url
-from src.settings import PROFILE_DIR, ensure_dirs, user_export_path, user_profile_dir
+from src.settings import PROFILE_DIR, ensure_dirs, user_profile_dir
 from src.tenant import resolve_user_id
 from src.config_store import COLLECTION_NAMES, DEFAULT_COLLECTIONS, PLATFORM_SCOPE_ID, PLATFORM_SOURCES_USER_ID, SCOPE_PLATFORM, SCOPE_USER
 
@@ -1595,6 +1595,5 @@ def get_pipeline_readiness(user_id: int | None = None) -> dict[str, Any]:
         "jobs_approved": status_counts.get("approved", 0),
         "jobs_applied": status_counts.get("applied", 0),
         "jobs_needing_enrich": enrich_needed,
-        "exported": user_export_path(_uid(user_id)).exists(),
         "status_counts": status_counts,
     }

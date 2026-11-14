@@ -43,7 +43,7 @@ def save_user_config_section(user_id: int, section: str, data: Any) -> None:
                 save_sources(value, user_id)
             elif key in (
                 "pipeline", "keywords", "models", "applicant", "auto_apply",
-                "cover_letter", "hiring_agent", "ever_jobs", "scheduler",
+                "cover_letter", "hiring_agent", "scheduler",
                 "source_discovery", "filters", "output",
             ):
                 save_collection(key, value, user_id=user_id)

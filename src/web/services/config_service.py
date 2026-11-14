@@ -108,20 +108,7 @@ class KeywordsConfig(BaseModel):
             self.include.setdefault(g, [])
 
 
-class EverJobsConfig(BaseModel):
-    enabled: bool = False
-    api_url: str = ""
-    search_mode: str = "auto"
-    search_term: str = ""
-    search_groups: list[str] = Field(default_factory=lambda: ["stack", "roles", "frameworks"])
-    is_remote: bool = True
-    results_wanted: int = Field(ge=1, le=200, default=30)
-    site_type: list[str] = Field(default_factory=list)
 
-    @field_validator("search_mode")
-    @classmethod
-    def validate_mode(cls, v: str) -> str:
-        return v if v in ("auto", "manual") else "auto"
 
 
 def _save_section(section: str, data: Any, user_id: int | None = None) -> None:
@@ -165,7 +152,6 @@ def get_full_config() -> dict[str, Any]:
         },
         "applicant": raw.get("applicant", {}),
         "cover_letter": raw.get("cover_letter", {}),
-        "ever_jobs": raw.get("ever_jobs", {}),
         "scheduler": raw.get("scheduler", {}),
         "source_discovery": raw.get("source_discovery", {}),
         "filters": raw.get("filters", {}),
@@ -234,13 +220,6 @@ def save_hiring_agent_config(data: dict[str, Any]) -> None:
 
 def save_integrations_config(data: dict[str, Any]) -> None:
     updates: dict[str, Any] = {}
-    if "ever_jobs" in data:
-        ej_raw = data["ever_jobs"]
-        existing = _raw_config().get("ever_jobs", {})
-        if isinstance(existing, dict):
-            ej_raw = {**existing, **ej_raw}
-        validated = EverJobsConfig(**ej_raw)
-        updates["ever_jobs"] = validated.model_dump()
     if "scheduler" in data:
         updates["scheduler"] = data["scheduler"]
     if "source_discovery" in data:

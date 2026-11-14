@@ -9,6 +9,13 @@ from src.crawler.filters import is_relevant, is_worldwide, normalize_job
 from src.crawler.http import clean, get
 
 
+def _block_content(content) -> str:
+    """Lever sends a list block's content as an HTML string; older payloads used a list of items."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(li.get("text", "") for li in (content or []) if isinstance(li, dict))
+
+
 class LeverAdapter(BaseAdapter):
     def fetch(self) -> list[dict]:
         companies = self._company_entries()
@@ -54,8 +61,14 @@ class LeverAdapter(BaseAdapter):
                 self.company_status[slug] = False
                 return []
             data = r.json()
-            items = data if isinstance(data, list) else data.get("data", [])
+            items = data if isinstance(data, list) else (data or {}).get("data", [])
+            if not isinstance(items, list):
+                # Lever answers some slugs with an error payload, not postings.
+                self.company_status[slug] = False
+                return []
             for item in items:
+                if not isinstance(item, dict):
+                    continue
                 title = item.get("text", "") or item.get("title", "")
                 url = item.get("hostedUrl") or item.get("applyUrl", "")
                 if url:
@@ -74,10 +87,9 @@ class LeverAdapter(BaseAdapter):
                 lists = item.get("lists") or []
                 if lists:
                     desc = "\n".join(
-                        f"{block.get('text', '')}\n" + "\n".join(
-                            li.get("text", "") for li in (block.get("content") or [])
-                        )
+                        f"{block.get('text', '')}\n" + _block_content(block.get("content"))
                         for block in lists
+                        if isinstance(block, dict)
                     )
                 job = normalize_job(
                     source=f"Lever ({display})",

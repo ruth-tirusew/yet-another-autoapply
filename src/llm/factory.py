@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from src.config_store import get_merged_config
 from src.db import get_llm_api_key
 from src.llm.providers.gemini import GeminiProvider
@@ -26,15 +28,15 @@ def get_provider(user_id: int | None = None, *, provider_name: str | None = None
     provider_name = provider_name or cfg.get("llm_provider", "ollama")
 
     if provider_name == "groq":
-        key = get_llm_api_key(uid, "groq")
+        key = get_llm_api_key(uid, "groq") or os.getenv("GROQ_API_KEY")
         if not key:
-            raise RuntimeError("Groq API key not configured. Add it in Settings → Models.")
+            raise RuntimeError("Groq API key not configured. Set GROQ_API_KEY in .env or add it in Settings → Models.")
         return GroqProvider(key)
 
     if provider_name == "gemini":
-        key = get_llm_api_key(uid, "gemini")
+        key = get_llm_api_key(uid, "gemini") or os.getenv("GEMINI_API_KEY")
         if not key:
-            raise RuntimeError("Gemini API key not configured. Add it in Settings → Models.")
+            raise RuntimeError("Gemini API key not configured. Set GEMINI_API_KEY in .env or add it in Settings → Models.")
         return GeminiProvider(key)
 
     return OllamaProvider(

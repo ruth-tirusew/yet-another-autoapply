@@ -1,23 +1,23 @@
-"""Optional Excel export from SQLite."""
+"""Excel export of a user's jobs, built in memory (the web UI streams it as a download)."""
 
 from __future__ import annotations
 
+import io
 from collections import Counter
 from datetime import datetime
 
 from openpyxl import Workbook
 from openpyxl.styles import Border, Font, PatternFill, Side
 
-from src.config import ROOT, get_config
 from src.db import list_all_jobs
+from src.tenant import resolve_user_id
+
+EXPORT_FILENAME = "jobs_results.xlsx"
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def export_excel(path: str | None = None, user_id: int | None = None) -> str:
-    from src.settings import applications_dir, user_export_path
-    from src.tenant import resolve_user_id
-
+def build_workbook(user_id: int | None = None) -> Workbook:
     uid = resolve_user_id(user_id)
-    out = path or str(user_export_path(uid))
     jobs = list_all_jobs(limit=10000, user_id=uid)
 
     wb = Workbook()
@@ -59,6 +59,17 @@ def export_excel(path: str | None = None, user_id: int | None = None) -> str:
         ws2.cell(row=row_i, column=1, value=src)
         ws2.cell(row=row_i, column=2, value=cnt)
 
-    wb.save(out)
-    print(f"Exported → {out}")
-    return out
+    return wb
+
+
+def export_excel_bytes(user_id: int | None = None) -> bytes:
+    buf = io.BytesIO()
+    build_workbook(user_id).save(buf)
+    return buf.getvalue()
+
+
+def export_excel(path: str = EXPORT_FILENAME, user_id: int | None = None) -> str:
+    """Write the workbook to ``path`` (CLI use; the web UI downloads instead)."""
+    build_workbook(user_id).save(path)
+    print(f"Exported → {path}")
+    return path

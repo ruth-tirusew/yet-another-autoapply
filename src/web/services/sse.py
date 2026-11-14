@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 
 from fastapi import Request
@@ -12,6 +13,8 @@ from fastapi.responses import StreamingResponse
 from starlette.responses import Response
 
 CHECK_INTERVAL = 1.0
+# Idle proxies (nginx defaults to 60s) close a stream that sends nothing.
+KEEPALIVE_INTERVAL = 15.0
 
 
 def _event(name: str, data: str) -> str:
@@ -39,20 +42,31 @@ def status_stream(
     The swapped-in partial carries its own ``sse-connect`` while running, so
     the first render is only a baseline (re-emitting it would loop); a state
     that is already finished is sent immediately so a missed completion is not lost.
+
+    ``is_running`` is checked *after* rendering. The partials consume a
+    finished job's one-shot result as they render, so a job that finishes
+    mid-tick must still send that render rather than treat it as a baseline.
+    If it finishes right after a render that showed it running, that stale
+    partial reconnects and the new stream sends the final state.
     """
 
     async def gen():
         last: str | None = None
+        last_sent = time.monotonic()
         while True:
             if await request.is_disconnected():
                 return
-            running = await run_in_threadpool(is_running)
             body = _payload(await run_in_threadpool(render_state))
+            running = await run_in_threadpool(is_running)
             if not running:
                 yield _event("update", body)
                 return
             if last is not None and body != last:
                 yield _event("update", body)
+                last_sent = time.monotonic()
+            elif time.monotonic() - last_sent >= KEEPALIVE_INTERVAL:
+                yield ": keep-alive\n\n"
+                last_sent = time.monotonic()
             last = body
             await asyncio.sleep(CHECK_INTERVAL)
 

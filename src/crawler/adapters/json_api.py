@@ -109,10 +109,11 @@ class JsonApiAdapter(BaseAdapter):
             return None
 
         url = item.get("url") or item.get("absolute_url") or ""
-        if not url and item.get("slug"):
+        # Only a board's own slug can be turned into a link to that board. Any
+        # other source without a url (4DayWeek's paywalled "locked" items) has no
+        # real posting to link to, and a guessed link is a fake one.
+        if not url and item.get("slug") and label == "Himalayas":
             url = f"https://himalayas.app/jobs/{item['slug']}"
-        if not url and item.get("id"):
-            url = f"https://remoteok.com/l/{item['id']}"
 
         company = item.get("company_name") or item.get("companyName") or item.get("company") or ""
         if isinstance(company, dict):

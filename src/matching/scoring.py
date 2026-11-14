@@ -21,6 +21,8 @@ SKILL_MAX = 40
 EXPERIENCE_MAX = 35
 ROLE_FIT_MAX = 25
 
+_TRIVIAL_MUST_CATEGORIES = ("education", "other")
+
 DEFAULT_SENIORITY_LEVELS = [
     "intern", "junior", "mid", "senior", "staff", "principal",
     "lead", "manager", "director", "vp",
@@ -214,11 +216,14 @@ def derive_recommendation(
     must_coverage_min: float = 0.5,
 ) -> tuple[str, str]:
     """Deterministic apply/maybe/skip, with the reason that decided it."""
+    # A degree or "commitment to our mission" is met by nearly everyone, so
+    # counting them lets a role whose technical musts are missing clear the bar.
     musts = [v for v in verdicts if v.kind == "must"]
-    must_cov = coverage(musts) if musts else 1.0
+    core_musts = [v for v in musts if v.category not in _TRIVIAL_MUST_CATEGORIES] or musts
+    must_cov = coverage(core_musts) if core_musts else 1.0
     if role_fit.score < role_fit_min:
         return "skip", f"Role fit {role_fit.score}/{role_fit.max} below minimum {role_fit_min}"
-    if musts and must_cov < must_coverage_min:
+    if core_musts and must_cov < must_coverage_min:
         return "skip", f"Only {must_cov * 100:.0f}% of required items covered"
     if overall >= threshold:
         return "apply", f"Score {overall} at or above threshold {threshold}"

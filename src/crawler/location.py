@@ -98,6 +98,7 @@ _COUNTRY_NAME_TO_CODE: dict[str, str] = {
     "united states": "US",
     "uruguay": "UY",
     "usa": "US",
+    "united states of america": "US",
     "us": "US",
     "u.s.": "US",
     "u.s.a.": "US",
@@ -243,6 +244,16 @@ _LOCATED_IN_RE = re.compile(
     re.IGNORECASE,
 )
 _ONLY_SUFFIX_RE = re.compile(r"^(.+?)\s+only$", re.IGNORECASE)
+# ATS location strings use US states as the restriction: "Remote (Any State)",
+# "Remote-MO". The country names above never match those.
+_US_POSTAL_CODES = frozenset(
+    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO "
+    "MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+)
+_US_STATE_QUALIFIER_RE = re.compile(r"^(?:any\s+states?|([A-Za-z]{2}))$", re.IGNORECASE)
+# A "Country: Brazil" header line, as written into enriched descriptions
+# (Workday exposes the country only as a structured field).
+_DESCRIPTION_COUNTRY_RE = re.compile(r"^\s*country\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -416,12 +427,21 @@ def _codes_with_dash_fallback(text: str, resolver) -> set[str]:
     return codes
 
 
+def _us_state_qualifier(text: str) -> bool:
+    m = _US_STATE_QUALIFIER_RE.match(text.strip())
+    return bool(m) and (m.group(1) is None or m.group(1).upper() in _US_POSTAL_CODES)
+
+
 def _extract_remote_country_codes(location: str) -> set[str]:
     codes: set[str] = set()
     for match in _REMOTE_DASH_RE.finditer(location):
         codes.update(_tokens_to_codes(match.group(1)))
+        if _us_state_qualifier(match.group(1)):
+            codes.add("US")
     for match in _REMOTE_PAREN_RE.finditer(location):
         codes.update(_tokens_to_codes(match.group(1)))
+        if _us_state_qualifier(match.group(1)):
+            codes.add("US")
     for match in _REMOTE_COMMA_RE.finditer(location):
         codes.update(_tokens_to_codes_safe(match.group(1)))
     for match in _REMOTE_COLON_RE.finditer(location):
@@ -446,6 +466,8 @@ def _extract_remote_country_codes(location: str) -> set[str]:
 def _extract_description_country_codes(description: str) -> set[str]:
     codes: set[str] = set()
     desc = (description or "")[:4000]
+    for match in _DESCRIPTION_COUNTRY_RE.finditer(desc[:300]):
+        codes.update(_tokens_to_codes(match.group(1)))
     for match in _LOCATED_IN_RE.finditer(desc):
         codes.update(_tokens_to_codes(match.group(1)))
     desc_lower = desc.lower()
