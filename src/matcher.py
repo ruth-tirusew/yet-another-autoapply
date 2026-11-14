@@ -9,7 +9,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-from src.ats import CategoryScore, JobMatchResult, LegacyMatchResponse, should_queue
+from src.ats import (
+    CategoryScore,
+    JobMatchResult,
+    LegacyMatchResponse,
+    is_non_engineering_title,
+    should_queue,
+)
 from src.catalog_db import sync_target_company_watchlist
 from src.config import get_config
 from src.crawler.filters import candidate_country_code, is_job_eligible, parse_job_location
@@ -215,6 +221,15 @@ def match_job(
                     "gaps": result.gaps + [loc_reason],
                 }
             )
+
+    if is_non_engineering_title(job.get("title", "")):
+        result = result.model_copy(
+            update={
+                "overall_score": min(result.overall_score, 30),
+                "recommendation": "skip",
+                "gaps": result.gaps + ["Non-engineering role"],
+            }
+        )
 
     maybe_boost = int(pipeline.get("maybe_score_boost", 10))
     queue_ok, queue_reason = should_queue(

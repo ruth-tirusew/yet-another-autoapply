@@ -89,7 +89,7 @@ class ModelsConfig(BaseModel):
     @field_validator("provider")
     @classmethod
     def validate_provider(cls, v: str) -> str:
-        return v if v in ("ollama", "groq", "gemini") else "ollama"
+        return v if v in ("ollama", "groq", "gemini", "auto") else "ollama"
 
 
 class KeywordsConfig(BaseModel):

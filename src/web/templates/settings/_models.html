@@ -14,6 +14,10 @@
         <input type="radio" name="provider" value="gemini" {% if models.provider == 'gemini' %}checked{% endif %} class="rounded border-stone-300">
         Gemini
       </label>
+      <label class="inline-flex items-center gap-2 text-sm">
+        <input type="radio" name="provider" value="auto" {% if models.provider == 'auto' %}checked{% endif %} class="rounded border-stone-300">
+        Auto (Gemini → Groq → Qwen)
+      </label>
     </div>
   </div>
 
@@ -22,7 +26,7 @@
     <input name="ollama_host" value="{{ models.ollama_host }}" class="w-full border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 rounded-lg px-3 py-2 text-sm">
   </div>
 
-  <div id="api-key-fields" class="{% if models.provider == 'ollama' %}hidden{% endif %}">
+  <div id="api-key-fields" class="{% if models.provider in ('ollama', 'auto') %}hidden{% endif %}">
     <label class="block text-sm font-medium mb-1">API key</label>
     <input type="password" name="api_key" autocomplete="off"
       placeholder="{% if models.has_api_key %}{{ models.api_key_hint }}{% else %}Enter API key{% endif %}"
@@ -95,10 +99,30 @@
     function sync() {
       const provider = form.querySelector('input[name="provider"]:checked')?.value || 'ollama';
       ollamaFields.classList.toggle('hidden', provider !== 'ollama');
-      apiKeyFields.classList.toggle('hidden', provider === 'ollama');
+      apiKeyFields.classList.toggle('hidden', provider === 'ollama' || provider === 'auto');
       if (embeddingField) embeddingField.classList.toggle('hidden', provider !== 'ollama');
     }
-    form.querySelectorAll('input[name="provider"]').forEach((el) => el.addEventListener('change', sync));
+    async function refreshModels() {
+      const provider = form.querySelector('input[name="provider"]:checked')?.value || 'ollama';
+      const host = form.querySelector('input[name="ollama_host"]')?.value || '';
+      const qs = new URLSearchParams({ provider, ollama_host: host });
+      let models = [];
+      try {
+        models = (await (await fetch('/settings/models-list?' + qs)).json()).models || [];
+      } catch (e) { return; }
+      ['default_model', 'quality_model', 'grading_model', 'embedding_model'].forEach((name) => {
+        const sel = form.querySelector('select[name="' + name + '"]');
+        if (!sel) return;
+        const prev = sel.value;
+        const optional = name === 'grading_model';
+        sel.innerHTML = '';
+        if (optional) sel.add(new Option('Same as quality model', ''));
+        models.forEach((m) => sel.add(new Option(m, m)));
+        sel.value = models.includes(prev) ? prev : (optional ? '' : (models[0] || ''));
+      });
+    }
+    form.querySelectorAll('input[name="provider"]').forEach((el) => el.addEventListener('change', () => { sync(); refreshModels(); }));
+    form.querySelector('input[name="ollama_host"]')?.addEventListener('change', refreshModels);
     sync();
   })();
 </script>

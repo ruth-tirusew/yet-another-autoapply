@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import requests
 from pydantic import BaseModel
+
+from src.llm.providers.retry import post_with_retry
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -42,8 +45,7 @@ class GroqProvider:
             payload["max_tokens"] = options["num_predict"]
         if options and options.get("temperature") is not None:
             payload["temperature"] = options["temperature"]
-        resp = requests.post(GROQ_API_URL, headers=self._headers(), json=payload, timeout=120)
-        resp.raise_for_status()
+        resp = post_with_retry(GROQ_API_URL, headers=self._headers(), json=payload)
         data = resp.json()
         return data["choices"][0]["message"]["content"]
 
@@ -53,8 +55,6 @@ class GroqProvider:
         return list(PROVIDER_MODELS["groq"])
 
     def health_check(self, model: str) -> dict[str, Any]:
-        import time
-
         try:
             start = time.perf_counter()
             resp = requests.post(

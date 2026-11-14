@@ -6,6 +6,7 @@ import os
 
 from src.config_store import get_merged_config
 from src.db import get_llm_api_key
+from src.llm.fallback import FallbackProvider
 from src.llm.providers.gemini import GeminiProvider
 from src.llm.providers.groq import GroqProvider
 from src.llm.providers.ollama import OllamaProvider
@@ -27,6 +28,9 @@ def get_provider(user_id: int | None = None, *, provider_name: str | None = None
     cfg = get_merged_config(uid)
     provider_name = provider_name or cfg.get("llm_provider", "ollama")
 
+    if provider_name == "auto":
+        return _auto_provider(uid)
+
     if provider_name == "groq":
         key = get_llm_api_key(uid, "groq") or os.getenv("GROQ_API_KEY")
         if not key:
@@ -45,12 +49,24 @@ def get_provider(user_id: int | None = None, *, provider_name: str | None = None
     )
 
 
+def _auto_provider(uid: int) -> FallbackProvider:
+    from src.llm.catalog import AUTO_CHAIN
+
+    steps = [
+        (name, (lambda n=name: get_provider(uid, provider_name=n)), model)
+        for name, model in AUTO_CHAIN
+    ]
+    return FallbackProvider(uid, steps)
+
+
 def list_available_models(user_id: int | None = None) -> list[str]:
     from src.llm.catalog import PROVIDER_MODELS
 
     uid = _resolve_user_id(user_id)
     cfg = get_merged_config(uid)
     provider_name = cfg.get("llm_provider", "ollama")
+    if provider_name == "auto":
+        return get_provider(uid).list_models()
     if provider_name == "ollama":
         try:
             return get_provider(uid).list_models()

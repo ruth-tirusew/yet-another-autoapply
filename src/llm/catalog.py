@@ -5,13 +5,13 @@ from __future__ import annotations
 PROVIDER_MODELS: dict[str, list[str]] = {
     "ollama": [],
     "groq": [
-        "llama-3.3-70b-versatile",
-        "llama-3.1-8b-instant",
-        "llama3-70b-8192",
-        "gemma2-9b-it",
-        "mixtral-8x7b-32768",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
     ],
     "gemini": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
         "gemini-2.5-flash",
@@ -21,3 +21,10 @@ PROVIDER_MODELS: dict[str, list[str]] = {
 }
 
 CLOUD_PROVIDERS = frozenset({"groq", "gemini"})
+
+# "auto" provider: tried in order; the next one takes over when one fails.
+AUTO_CHAIN: list[tuple[str, str]] = [
+    ("gemini", "gemini-3.5-flash"),
+    ("groq", "openai/gpt-oss-120b"),
+    ("groq", "openai/gpt-oss-20b"),
+]

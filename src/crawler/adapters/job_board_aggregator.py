@@ -21,7 +21,7 @@ from src.crawler.posted_date import normalize_posted_date
 from src.db import url_hash
 from src.posting_age import catalog_seen_after
 
-DEFAULT_BASE_URL = "https://feashliaa.github.io/job-board-data/data/chunks"
+DEFAULT_BASE_URL = "https://raw.githubusercontent.com/Riley-Dorrington/job-board-data/main/data/chunks"
 
 
 def _format_company(slug: str) -> str:

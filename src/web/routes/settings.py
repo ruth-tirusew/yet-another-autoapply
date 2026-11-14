@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from src.config_store import get_all_collections
 from src.keywords import INCLUDE_GROUPS
@@ -298,6 +298,21 @@ async def save_integrations(request: Request):
         }
     )
     return Response(headers={"HX-Trigger": "configSaved"})
+
+
+@router.get("/settings/models-list")
+async def models_list_endpoint(provider: str = "ollama", ollama_host: str = ""):
+    """Models for the provider picked in the form (not necessarily the saved one)."""
+    if provider in PROVIDER_MODELS and provider != "ollama":
+        return JSONResponse({"models": list(PROVIDER_MODELS[provider])})
+    from src.llm.providers.ollama import OllamaProvider
+
+    host = ollama_host.strip() or get_config()["ollama_host"]
+    try:
+        models = OllamaProvider(host=host).list_models()
+    except Exception:
+        models = []
+    return JSONResponse({"models": models})
 
 
 @router.post("/settings/test-model")

@@ -130,6 +130,10 @@ def embedding_settings(user_id: int | None = None) -> tuple[str, str]:
     provider = str(matching.get("embedding_provider") or "auto").strip().lower()
     if provider in ("", "auto"):
         provider = str(cfg.get("llm_provider") or "ollama").strip().lower()
+        if provider == "auto":
+            # Vectors from different backends aren't comparable, so embed
+            # locally rather than with whichever chat provider answered.
+            provider = "ollama"
     model = str(matching.get("embedding_model") or "").strip()
 
     # A configured model that is known to belong to a *different* provider is
