@@ -141,7 +141,7 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
     "hiring_agent": {
         "evaluate_on_upload": True,
         # Role the profile grader calibrates to; empty falls back to the
-        # resume's own headline (basics.label).
+        # resume's own headline (basics.label), then the latest job title.
         "target_role": "",
     },
     "scheduler": {"enabled": False, "crawl_interval_hours": 8},

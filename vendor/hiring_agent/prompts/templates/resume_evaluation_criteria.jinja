@@ -24,6 +24,12 @@ You are evaluating a resume for a {{ target_role or 'software engineer' }} posit
 - When you see "Girl Script Summer of Code" in the resume, refer to it as "Girl Script Summer of Code"
 - When you see "Google Summer of Code" in the resume, refer to it as "Google Summer of Code (GSoC)"
 
+## EVIDENCE GROUNDING (applies to every evidence, strength and improvement string)
+- Cite ONLY facts that appear in the resume or the GitHub/blog data below. Never mention a program (Hacktoberfest, GSoC, Outreachy...), repository, star count, fork count, employer or year that is not in that input.
+- If a COMPUTED FACTS section is present, use its experience durations verbatim. Do not restate years of experience from the summary text, and keep salaried employment separate from freelance/contract work.
+- A project that has no repository in the GitHub data (private, employer-owned, or linked only to a profile URL) cannot be verified: say it is unverifiable. Do NOT attribute GitHub statistics from other repositories to it.
+- A project with a live demo in the GitHub data counts as having one, even if the resume entry omits the link.
+
 ## ANALYSIS INSTRUCTIONS
 - Analyze the structured resume data (basics, work, volunteer, projects, skills, etc.)
 - Use GitHub data (if provided in === GITHUB DATA === section) as additional context
@@ -57,7 +63,8 @@ You are evaluating a resume for a {{ target_role or 'software engineer' }} posit
 **CRITICAL RULES:**
 - Having personal GitHub repositories does NOT constitute open source contribution
 - True open source contribution means contributing to OTHER people's projects
-- When GitHub data shows all projects are 'self_project' type, open source score MUST be 8 points or less
+- When GitHub data shows all projects are 'self_project' type, open source score MUST be 8 points or less. That cap is the ONLY penalty for it: do NOT also add a deduction for missing open source contributions.
+- For a candidate with 3+ years of professional production experience, absent open source is not a weakness to list under areas_for_improvement unless the target role asks for it.
 
 ### Self Projects (0-25 points)
 **HIGH SCORES (17-25 points):**
@@ -122,11 +129,12 @@ You are evaluating a resume for a {{ target_role or 'software engineer' }} posit
 - Projects demonstrating advanced algorithms or data structures
 
 ## BONUS POINTS (Maximum total: 20 points)
+Bonus points are recomputed from the structured resume after you answer, so do not spend effort on them: return your best estimate, and only count a bonus if its evidence is literally in the input. A GitHub or LinkedIn profile link counts for the LinkedIn bonus only; the portfolio bonus needs basics.url to be set.
 - +5 points for Google Summer of Code (GSoC) participation
 - +3 points for Girl Script Summer of Code participation
 - +3-5 points for startup founder/co-founder experience
 - +2-3 points for early-stage engineer experience (first 10-20 employees at a startup)
-- +2 points for portfolio website (GitHub URL in basics.url)
+- +2 points for portfolio website (basics.url is set; a null basics.url earns nothing)
 - +1 point for LinkedIn profile
 - +1-3 points for high-quality technical blogs (if blog data provided)
 
@@ -145,7 +153,7 @@ You are evaluating a resume for a {{ target_role or 'software engineer' }} posit
 - -1 to -2 points for each project with broken or inactive links
 
 **CRITICAL ENFORCEMENT:**
-- When GitHub data shows all projects are 'self_project' type, apply 3-5 point deductions for lack of true open source contributions
+- Do not deduct for lack of open source: the open source score cap already reflects it
 - For candidates with only personal GitHub repositories, open source score should NEVER exceed 8 points
 - For candidates with only tutorial-based projects, self_projects score should NEVER exceed 15 points
 
