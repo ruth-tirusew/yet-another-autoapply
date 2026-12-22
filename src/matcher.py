@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextvars
 import json
 import threading
+import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
@@ -21,9 +23,20 @@ from src.config import get_config
 from src.crawler.filters import candidate_country_code, is_job_eligible, parse_job_location
 from src.crawler.location import candidate_matches_location
 from src.enrich import is_stub_description
-from src.db import connect, get_job, get_jobs_by_status, get_profile, log_application_event, update_job
+from src.db import (
+    connect,
+    get_job,
+    get_jobs_by_status,
+    get_profile,
+    log_application_event,
+    save_match_run,
+    update_job,
+)
 from src.hiring_agent_bridge import format_evaluation_for_match, resume_to_text
 from src.llm import chat_json, render_template
+from src.llm.errors import LLMQuotaError
+from src.llm.factory import get_pinned_model
+from src.matching.eligibility_check import gate_queue_candidate
 from src.matching.engine import MatchContext, grounded_match
 from src.posting_age import reject_stale_postings
 from src.profile import resolve_resume_variant_for_job
@@ -37,6 +50,18 @@ __all__ = ["CategoryScore", "JobMatchResult", "match_job", "match_all", "match_n
 _MATCH_RESUME_CHARS = 6000
 _MATCH_GITHUB_CHARS = 2000
 _MATCH_JOB_DESC_CHARS = 5000
+# A posting shorter than this is a company blurb, not a job description: there
+# is nothing to extract requirements from, and a model asked to anyway invents them.
+MIN_DESCRIPTION_CHARS = 500
+
+
+def eta_text(done: int, total: int, elapsed_seconds: float) -> str:
+    """"3/25 done, ~N min left" from the batch's average pace so far."""
+    if done <= 0 or total <= 0:
+        return f"{done}/{total} done"
+    remaining = max(total - done, 0)
+    minutes = remaining * (elapsed_seconds / done) / 60
+    return f"{done}/{total} done, ~{minutes:.0f} min left" if remaining else f"{done}/{total} done"
 
 
 def _clip(text: str, limit: int) -> str:
@@ -82,8 +107,13 @@ def match_job(
     *,
     context_cache: dict[str, MatchContext] | None = None,
     context_cache_lock: threading.Lock | None = None,
+    batch_id: str | None = None,
 ) -> JobMatchResult | None:
     """Score one job.
+
+    With ``batch_id`` the verdict is stored in ``match_runs`` under the pinned
+    model and the job itself (status, score) is left untouched, so several
+    models can score the same jobs side by side.
 
     ``context_cache`` lets a batch reuse the per-resume-variant match
     context (chunks, vectors, derived years/seniority) across jobs.
@@ -103,7 +133,17 @@ def match_job(
     job_title = job.get("title", "") or ""
     job_description = job.get("description_full") or job.get("description_short") or ""
 
+    pin = get_pinned_model()
+    if batch_id and not pin:
+        raise RuntimeError("batch_id requires a pinned model (src.llm.factory.pinned_model)")
+
+    def _record(**fields: Any) -> None:
+        save_match_run(batch_id, job_id, pin[0], pin[1], user_id=uid, **fields)
+
     eligible, reason = is_job_eligible(job, resume)
+    if not eligible and batch_id:
+        _record(score=0, recommendation="skip", summary=f"SKIP — {reason}")
+        return None
     if not eligible:
         update_job(
             job_id,
@@ -202,6 +242,9 @@ def match_job(
             )
             result = JobMatchResult(**LegacyMatchResponse(**data).model_dump(), engine="llm")
         except (ValueError, json.JSONDecodeError) as e:
+            if batch_id:
+                _record(error=str(e)[:500])
+                return None
             _record_match_failure(job_id, uid, str(e), cfg)
             print(f"  [match] job {job_id}: {e}")
             return None
@@ -239,13 +282,31 @@ def match_job(
         maybe_score_boost=maybe_boost,
     )
 
+    # Last gate before queueing: location regexes keep missing new phrasings of
+    # "US only", so the few roles that would be queued are read by the model.
+    gate_blocked = False
+    if queue_ok and not batch_id and matching_cfg.get("verify_eligibility", True):
+        gate_blocked, gate_reason, result = gate_queue_candidate(job, cc, result)
+        if gate_blocked:
+            queue_ok, queue_reason = False, gate_reason
+
     summary = (
         f"{result.recommendation.upper()} ({result.overall_score}/100). "
         + "; ".join(result.strengths[:3])
     )
     if not queue_ok:
         summary += f" — not queued: {queue_reason}"
-    status = "queued" if queue_ok else "scored"
+    status = "queued" if queue_ok else ("skipped" if gate_blocked else "scored")
+
+    if batch_id:
+        _record(
+            score=result.overall_score,
+            recommendation=result.recommendation,
+            queued=queue_ok,
+            summary=summary,
+            details=result.model_dump(),
+        )
+        return result
 
     update_job(
         job_id,
@@ -254,7 +315,7 @@ def match_job(
         match_summary=summary,
         match_details=json.dumps(result.model_dump()),
         status=status,
-        classified_by=result.engine,
+        classified_by="eligibility_model" if gate_blocked else result.engine,
     )
     log_application_event(
         job_id,
@@ -270,6 +331,93 @@ def match_job(
     return result
 
 
+# A company that lists one role in every office or country posts it many
+# times, and a target company is ranked first, so without a cap one employer
+# can take every slot in a batch.
+MAX_PER_COMPANY_PER_BATCH = 3
+
+
+def skip_duplicate_postings(user_id: int | None = None) -> int:
+    """Skip 'new' jobs that repeat another's company, title and location.
+
+    One of each group is kept (the best vector score, then the oldest) and the
+    rest are skipped with a pointer to it, so scoring is not spent several
+    times on the same role. Returns how many were skipped.
+    """
+    uid = resolve_user_id(user_id)
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT uj.id, uj.vector_score, cj.company, cj.title, cj.location
+            FROM user_jobs uj JOIN catalog_jobs cj ON cj.id = uj.catalog_job_id
+            WHERE uj.user_id = ? AND uj.status = 'new'
+            """,
+            (uid,),
+        ).fetchall()
+    groups: dict[tuple[str, str, str], list] = {}
+    for r in rows:
+        key = tuple((r[f] or "").strip().lower() for f in ("company", "title", "location"))
+        if all(key[:2]):
+            groups.setdefault(key, []).append(r)
+    skipped = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda r: (-(r["vector_score"] if r["vector_score"] is not None else -1), r["id"]))
+        keep = members[0]["id"]
+        for r in members[1:]:
+            update_job(
+                r["id"],
+                user_id=uid,
+                status="skipped",
+                classified_by="duplicate",
+                match_summary=f"SKIP — duplicate of job {keep} (same company, title and location)",
+            )
+            skipped += 1
+    return skipped
+
+
+def select_matchable_jobs(
+    limit: int, user_id: int | None = None
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Next ``limit`` new jobs worth an LLM call, plus counts of those passed over."""
+    matching = get_config().get("matching", {})
+    prefilter_on = matching.get("vector_prefilter_enabled", True)
+    vector_llm_min = float(matching.get("vector_llm_min_score", 0.50))
+    min_description_chars = int(matching.get("min_description_chars", MIN_DESCRIPTION_CHARS))
+    # Stub-description jobs are dropped below but stay 'new', so they keep
+    # heading the queue; fetch a wider window so they cannot use up every slot.
+    jobs = get_jobs_by_status(
+        "new",
+        limit=limit * 10 + 100,
+        user_id=user_id,
+        vector_llm_min=vector_llm_min if prefilter_on else None,
+        prefilter_enabled=prefilter_on,
+        require_description=True,
+    )
+    skipped = {"skipped_no_desc": 0, "skipped_vector": 0}
+    selected: list[dict[str, Any]] = []
+    per_company: Counter[str] = Counter()
+    for job in jobs:
+        if len(selected) >= limit:
+            break
+        if prefilter_on:
+            vs = job.get("vector_score")
+            if vs is not None and vs < vector_llm_min:
+                skipped["skipped_vector"] += 1
+                continue
+        desc = job.get("description_full") or job.get("description_short") or ""
+        if is_stub_description(desc) or len(desc.strip()) < min_description_chars:
+            skipped["skipped_no_desc"] += 1
+            continue
+        company = (job.get("company") or "").strip().lower()
+        if company and per_company[company] >= MAX_PER_COMPANY_PER_BATCH:
+            continue  # stays 'new'; a later batch reaches it
+        per_company[company] += 1
+        selected.append(job)
+    return selected, skipped
+
+
 def match_all(
     limit: int | None = None,
     user_id: int | None = None,
@@ -280,21 +428,16 @@ def match_all(
     if limit is None:
         limit = int(cfg.get("pipeline", {}).get("match_limit", 50))
     matching = cfg.get("matching", {})
-    prefilter_on = matching.get("vector_prefilter_enabled", True)
-    vector_llm_min = float(matching.get("vector_llm_min_score", 0.50))
 
     aged = reject_stale_postings(user_id=user_id)
     if aged["rejected"] and log_fn:
         log_fn(f"  Rejected {aged['rejected']} postings open longer than the age limit")
 
-    jobs = get_jobs_by_status(
-        "new",
-        limit=limit,
-        user_id=user_id,
-        vector_llm_min=vector_llm_min if prefilter_on else None,
-        prefilter_enabled=prefilter_on,
-        require_description=True,
-    )
+    dupes = skip_duplicate_postings(user_id)
+    if dupes and log_fn:
+        log_fn(f"  Skipped {dupes} duplicate postings")
+
+    to_match, skipped = select_matchable_jobs(limit=limit, user_id=user_id)
     context_cache: dict[str, MatchContext] = {}
     context_cache_lock = threading.Lock()
     stats = {
@@ -304,9 +447,11 @@ def match_all(
         "skipped_no_desc": 0,
         "skipped_vector": 0,
         "errors": 0,
+        "quota_stopped": 0,
     }
+    quota_hit = threading.Event()
     stats_lock = threading.Lock()
-    batch_size = len(jobs)
+    stats.update(skipped)
     workers = max(1, int(cfg.get("pipeline", {}).get("match_workers", 4)))
 
     def _emit(msg: str) -> None:
@@ -314,22 +459,14 @@ def match_all(
         if log_fn:
             log_fn(msg)
 
-    to_match: list[dict[str, Any]] = []
-    for job in jobs:
-        if prefilter_on:
-            vs = job.get("vector_score")
-            if vs is not None and vs < vector_llm_min:
-                stats["skipped_vector"] += 1
-                continue
-        desc = job.get("description_full") or job.get("description_short") or ""
-        if is_stub_description(desc):
-            stats["skipped_no_desc"] += 1
-            continue
-        to_match.append(job)
+    batch_started = time.monotonic()
 
     def _match_one(index: int, job: dict[str, Any]) -> None:
+        if quota_hit.is_set():
+            return  # the provider is out of capacity; leave the rest untouched as 'new'
         title = (job.get("title") or "Untitled")[:50]
         _emit(f"  [match] {index}/{len(to_match)} job {job['id']}: {title}")
+        job_started = time.monotonic()
         try:
             match_job(
                 job["id"],
@@ -346,6 +483,21 @@ def match_all(
                     stats["queued"] += 1
                 elif updated.get("status") == "scored":
                     stats["scored"] += 1
+                finished = stats["processed"] + stats["errors"]
+            score = updated.get("match_score")
+            _emit(
+                f"  [match]   job {job['id']} → {updated.get('status')}"
+                f"{f' ({score:.0f})' if score is not None else ''} in "
+                f"{time.monotonic() - job_started:.0f}s; "
+                f"{eta_text(finished, len(to_match), time.monotonic() - batch_started)}"
+            )
+        except LLMQuotaError as e:
+            # Not this job's fault: do not count an attempt (three would retire
+            # it), do not store a score, and stop spending calls this run.
+            with stats_lock:
+                stats["quota_stopped"] = 1
+            quota_hit.set()
+            _emit(f"  [match] job {job['id']}: provider quota reached ({e}); stopping, job left as 'new'")
         except Exception as e:
             with stats_lock:
                 stats["errors"] += 1
@@ -369,6 +521,9 @@ def match_all(
         f"  Matched {stats['processed']} jobs "
         f"({stats['scored']} scored, {stats['queued']} queued)"
     )
+    if stats["quota_stopped"]:
+        _emit("  Stopped early: the model provider's rate or daily quota is used up. "
+              "The remaining jobs stay 'new'; run again once it resets.")
     if stats["skipped_no_desc"]:
         _emit(f"  Skipped {stats['skipped_no_desc']} without descriptions")
     if stats["skipped_vector"]:
@@ -398,8 +553,9 @@ def count_matchable_new_jobs(user_id: int | None = None) -> int:
     prefilter_on = matching.get("vector_prefilter_enabled", True)
     vector_llm_min = float(matching.get("vector_llm_min_score", 0.50))
     uid = resolve_user_id(user_id)
+    min_chars = int(matching.get("min_description_chars", MIN_DESCRIPTION_CHARS))
     extra = ""
-    params: list[Any] = [uid]
+    params: list[Any] = [uid, min_chars]
     if prefilter_on:
         extra = " AND (uj.vector_score IS NULL OR uj.vector_score >= ?)"
         params.append(vector_llm_min)
@@ -409,6 +565,7 @@ def count_matchable_new_jobs(user_id: int | None = None) -> int:
             SELECT COUNT(*) FROM user_jobs uj
             JOIN catalog_jobs cj ON cj.id = uj.catalog_job_id
             WHERE uj.user_id = ? AND uj.status = 'new'
+              AND LENGTH(TRIM(COALESCE(NULLIF(cj.description_full, ''), cj.description_short, ''))) >= ?
               AND (
                 (cj.description_full IS NOT NULL AND cj.description_full != ''
                   AND cj.description_full NOT LIKE '{{"%')

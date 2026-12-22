@@ -18,7 +18,9 @@ def main():
     sub = parser.add_subparsers(dest="command")
 
     up = sub.add_parser("upload-cv", help="Upload PDF CV to build profile")
-    up.add_argument("pdf_path", help="Path to resume PDF")
+    up.add_argument("pdf_path", help="Path to resume (PDF, or DOCX/DOC/ODT/RTF converted with LibreOffice)")
+    up.add_argument("--skip-evaluation", action="store_true", help="Save the CV without the slow profile evaluation")
+    up.add_argument("--skip-generalize", action="store_true", help="Do not rebuild the generalized resume variant")
 
     sub.add_parser("evaluate-profile", help="Re-run hiring_agent profile evaluation")
 
@@ -44,6 +46,44 @@ def main():
     match_p = sub.add_parser("match", help="Score new jobs against profile (new → scored/queued)")
     match_p.add_argument("--limit", type=int, default=None, help="Jobs per batch (default: match_limit from settings)")
     match_p.add_argument("--all", action="store_true", help="Keep scoring batches until no new jobs remain")
+    db_p = sub.add_parser("db", help="Database upkeep: backups, backup rotation, archiving finished jobs")
+    db_sub = db_p.add_subparsers(dest="db_cmd")
+    backup_p = db_sub.add_parser("backup", help="Make a consistent copy of the database")
+    backup_p.add_argument("--label", default="manual")
+    prune_p = db_sub.add_parser("prune-backups", help="Keep the newest backups, archive the rest")
+    prune_p.add_argument("--keep", type=int, default=3)
+    prune_p.add_argument("--delete", action="store_true", help="Delete surplus backups instead of archiving them")
+    prune_p.add_argument("--dry-run", action="store_true")
+    archive_p = db_sub.add_parser("archive", help="Move old finished jobs out of the live database (dry run by default)")
+    archive_p.add_argument("--older-than", type=int, default=60, help="Days since the posting was last seen")
+    archive_p.add_argument("--apply", action="store_true", help="Actually move the rows (default only counts them)")
+    sub.add_parser(
+        "verify-queue", help="Have the model check that every queued job is open to a candidate in your country (skips clear 'no's, flags unclear ones)"
+    )
+    requeue_p = sub.add_parser(
+        "requeue", help="Re-apply the current queue rules (e.g. after changing must_coverage_min) to already-scored jobs, free of model calls"
+    )
+    requeue_p.add_argument("--dry-run", action="store_true", help="Only list what would be queued")
+    rescore_p = sub.add_parser(
+        "rescore", help="Send scored jobs back to 'new' so they are re-scored (use after changing your CV)"
+    )
+    rescore_p.add_argument("--include-queued", action="store_true", help="Also reset jobs already queued for approval")
+    rescore_p.add_argument("--dry-run", action="store_true", help="Only count what would be reset")
+    cmp_p = sub.add_parser(
+        "compare-models",
+        help="Score the same new jobs with each compare model; verdicts go to match_runs, jobs stay untouched",
+    )
+    cmp_p.add_argument("--limit", type=int, default=None, help="Jobs to score per model")
+    cmp_p.add_argument(
+        "--include-compared",
+        action="store_true",
+        help="Also re-score jobs that an earlier batch already covered",
+    )
+    promo_p = sub.add_parser(
+        "promote-model",
+        help="Apply a compare model's queue-worthy verdicts to jobs still 'new' and queue them",
+    )
+    promo_p.add_argument("model", help="provider/model, e.g. groq/qwen/qwen3.8-27b")
     sub.add_parser("generate", help="Generate tailored CVs and cover letters for queued jobs")
 
     disc = sub.add_parser("discover", help="List job boards from awesome-job-boards")
@@ -57,6 +97,12 @@ def main():
 
     pipe = sub.add_parser("pipeline", help="Run full pipeline")
     pipe.add_argument("action", choices=["run"], nargs="?", default="run")
+    pipe.add_argument(
+        "--compare-models",
+        action="store_true",
+        help="Run crawl→prefilter once, then score the same jobs with each compare model, "
+        "storing every verdict in match_runs (jobs are left unscored)",
+    )
 
     review = sub.add_parser("review", help="Review queue commands")
     review_sub = review.add_subparsers(dest="review_cmd")
@@ -126,7 +172,11 @@ def main():
     if args.command == "upload-cv":
         from src.profile import upload_cv
 
-        result = upload_cv(args.pdf_path)
+        result = upload_cv(
+            args.pdf_path,
+            evaluate=not args.skip_evaluation,
+            generalize=not args.skip_generalize,
+        )
         for warning in result.get("warnings") or []:
             print(f"[profile] Warning: {warning}")
 
@@ -219,6 +269,47 @@ def main():
             f"across {result['batches']} batch(es)"
         )
 
+    elif args.command == "db":
+        from src import maintenance
+
+        if args.db_cmd == "backup":
+            print(f"Backup written: {maintenance.backup_db(args.label)}")
+        elif args.db_cmd == "prune-backups":
+            moved = maintenance.prune_backups(args.keep, delete=args.delete, dry_run=args.dry_run)
+            verb = "Would remove" if args.dry_run and args.delete else "Would archive" if args.dry_run else (
+                "Deleted" if args.delete else "Archived")
+            print(f"{verb} {len(moved)} backup(s), keeping the newest {args.keep}.")
+            for path in moved:
+                print(f"  {path.name}")
+        elif args.db_cmd == "archive":
+            stats = maintenance.archive_finished_jobs(args.older_than, apply=args.apply)
+            print(("Archived" if args.apply else "Would archive") + f": {stats}")
+            if not args.apply:
+                print("Re-run with --apply to move them (make a backup first: python cli.py db backup).")
+        else:
+            print("Usage: cli.py db {backup,prune-backups,archive}")
+
+    elif args.command == "verify-queue":
+        from src.matching.eligibility_check import verify_queued_jobs
+
+        for j in verify_queued_jobs():
+            print(f"  {j['id']}: {j['outcome']:14s} | {j['title'][:44]}" + (f" | {j['note'][:130]}" if j["note"] else ""))
+
+    elif args.command == "requeue":
+        from src.matching.requeue import requeue_scored_jobs
+
+        changed = requeue_scored_jobs(dry_run=args.dry_run)
+        print(("Would queue" if args.dry_run else "Queued") + f" {len(changed)} job(s)")
+        for j in changed:
+            print(f"  {j['id']}: {j['title'][:50]} ({j['score']}, was {j['was']})")
+
+    elif args.command == "rescore":
+        from src.db import reset_jobs_for_rescore
+
+        n = reset_jobs_for_rescore(include_queued=args.include_queued, dry_run=args.dry_run)
+        verb = "Would reset" if args.dry_run else "Reset"
+        print(f"{verb} {n} job(s) to 'new'. Run: python cli.py match --all")
+
     elif args.command == "generate":
         from src.ats import parse_match_details, should_queue
         from src.config import get_config
@@ -279,10 +370,28 @@ def main():
         else:
             cfg.print_help()
 
+    elif args.command == "compare-models":
+        from src.model_compare import run_model_comparison
+
+        run_model_comparison(limit=args.limit, include_compared=args.include_compared)
+
+    elif args.command == "promote-model":
+        from src.model_compare import promote_model_verdicts
+
+        provider, _, model = args.model.partition("/")
+        ids = promote_model_verdicts(provider, model)
+        print(f"Queued {len(ids)} jobs from {args.model}: {ids}")
+
     elif args.command == "pipeline":
         from src.pipeline import run_pipeline
 
-        run_pipeline()
+        if args.compare_models:
+            from src.model_compare import run_model_comparison
+
+            run_pipeline(match=False, generate=False)
+            run_model_comparison()
+        else:
+            run_pipeline()
 
     elif args.command == "review":
         if args.review_cmd == "list":

@@ -39,6 +39,12 @@ class UnreliableJudgingTests(unittest.TestCase):
         r = _result(warnings=["Requirements extracted without a model (bullet heuristics)."])
         self.assertFalse(should_queue(r, 70)[0])
 
+    def test_thin_requirement_extraction_is_not_queued(self):
+        r = _result(warnings=["Too few requirements extracted (2 < 4) to trust a grounded score."])
+        queued, reason = should_queue(r, 70)
+        self.assertFalse(queued)
+        self.assertIn("Needs review", reason)
+
     def test_unrelated_warning_does_not_block(self):
         self.assertTrue(should_queue(_result(warnings=["Only 42% of required items covered"]), 70)[0])
         self.assertFalse(is_unreliable_judging([]))
@@ -47,12 +53,15 @@ class UnreliableJudgingTests(unittest.TestCase):
 class NonEngineeringTitleTests(unittest.TestCase):
     def test_flags_non_engineering(self):
         for title in ("Freelance Copywriter", "Freelance Writer", "Federal Account Manager Client Relationships",
-                      "Sales Development Rep", "Clinical Implementation Manager"):
+                      "Sales Development Rep", "Clinical Implementation Manager",
+                      "Senior Accountant", "Product Manager - Auth", "Head of Ecosystem",
+                      "Product Designer", "Talent Partner"):
             self.assertTrue(is_non_engineering_title(title), title)
 
     def test_keeps_engineering(self):
         for title in ("Senior Software Engineer", "Technical Writer Engineer", "Sales Engineer",
-                      "Backend Developer", "Platform Engineer (Remote)"):
+                      "Backend Developer", "Platform Engineer (Remote)", "Head of Engineering",
+                      "Senior Software Engineer, Payments"):
             self.assertFalse(is_non_engineering_title(title), title)
 
 
