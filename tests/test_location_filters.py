@@ -3,7 +3,7 @@
 import unittest
 
 from src.crawler.filters import candidate_country_code, is_job_eligible, is_worldwide, normalize_job
-from src.crawler.location import candidate_matches_location, parse_job_location
+from src.crawler.location import _unwrap_parens, candidate_matches_location, parse_job_location
 
 
 class LocationParsingTests(unittest.TestCase):
@@ -219,6 +219,144 @@ class LocationParsingTests(unittest.TestCase):
         self.assertFalse(parsed.is_worldwide)
         self.assertEqual(parsed.allowed_country_codes, frozenset({"BR"}))
         self.assertFalse(is_worldwide("Remote", "Country: United States of America\nJob"))
+
+
+class DecoratedLocationTests(unittest.TestCase):
+    """Boards wrap or append punctuation to a place: "-REMOTE, USA-", "(Europe*)".
+    Those were parsed as unknown tokens, so country-restricted roles looked open
+    to everyone and reached candidates they were closed to."""
+
+    ETHIOPIA = "ET"
+
+    def _eligible(self, location: str) -> bool:
+        return candidate_matches_location(parse_job_location(location), self.ETHIOPIA)[0]
+
+    def test_decorated_restrictions_exclude_an_ethiopian_candidate(self):
+        for loc in (
+            "-REMOTE, USA-",
+            "100% Remote (Europe*)",
+            "Remote - Europe*",
+            "Remote - Americas",
+            "Americas (Remote)",
+            "Remote - LATAM",
+        ):
+            with self.subTest(location=loc):
+                self.assertFalse(self._eligible(loc))
+
+    def test_decoration_does_not_hide_the_country(self):
+        self.assertEqual(parse_job_location("-REMOTE, USA-").allowed_country_codes, frozenset({"US"}))
+        self.assertEqual(parse_job_location("Remote - USA +").allowed_country_codes, frozenset({"US"}))
+
+    def test_americas_covers_north_and_latin_america_only(self):
+        codes = parse_job_location("Remote - Americas").allowed_country_codes
+        self.assertTrue({"US", "CA", "MX", "BR", "AR"} <= codes)
+        self.assertFalse({"ET", "GB", "IN"} & codes)
+
+
+    def test_a_location_wrapped_in_parentheses_keeps_its_restriction(self):
+        """"(Remote - USA)" parsed as worldwide, and an Instacart role limited to
+        four Canadian provinces was queued for a candidate in Ethiopia."""
+        for loc in (
+            "(Canada - Remote (ON, AB, BC, or NS Only))",
+            "(Remote - USA)",
+            "(Europe)",
+            "(-REMOTE, USA-)",
+        ):
+            with self.subTest(location=loc):
+                self.assertFalse(self._eligible(loc))
+        self.assertEqual(
+            parse_job_location("(Canada - Remote (ON, AB, BC, or NS Only))").allowed_country_codes,
+            frozenset({"CA"}),
+        )
+
+    def test_wrapped_open_roles_and_partial_parentheses_are_unaffected(self):
+        self.assertTrue(self._eligible("(Worldwide)"))
+        self.assertTrue(self._eligible("(Remote)"))
+        # the first parenthesis closes before the end, so nothing is unwrapped
+        self.assertEqual(_unwrap_parens("(Remote) USA"), "(Remote) USA")
+        self.assertEqual(_unwrap_parens("Remote (USA)"), "Remote (USA)")
+        self.assertEqual(_unwrap_parens("((Remote - USA))"), "Remote - USA")
+
+    def test_open_roles_stay_eligible(self):
+        for loc in ("Worldwide", "Remote", "Anywhere", "Remote (EMEA)", "Remote, Ethiopia"):
+            with self.subTest(location=loc):
+                self.assertTrue(self._eligible(loc))
+
+
+class UsOnlySignalTests(unittest.TestCase):
+    """A Discord role at "San Francisco Bay Area or Remote (West Coast)" whose form asks
+    "Are you legally authorized to work in the United States?" parsed as worldwide and
+    was queued at 86 for a candidate in Ethiopia."""
+
+    FORM = (
+        "Apply\nAre you legally authorized to work in the United States for our company?\n*\n"
+        "Are you currently located in the US?\n*"
+    )
+
+    def _eligible(self, location: str, description: str = "") -> bool:
+        return candidate_matches_location(parse_job_location(location, description), "ET")[0]
+
+    def test_us_regions_without_a_country_name_are_us_only(self):
+        for loc in ("Remote (West Coast)", "East Coast or Remote", "San Francisco Bay Area or Remote (West Coast)"):
+            with self.subTest(location=loc):
+                self.assertEqual(parse_job_location(loc).allowed_country_codes, frozenset({"US"}))
+                self.assertFalse(self._eligible(loc))
+
+    def test_a_us_work_authorization_question_restricts_a_vague_location(self):
+        self.assertFalse(self._eligible("Remote", self.FORM))
+        self.assertFalse(self._eligible("", self.FORM))
+
+    def test_explicit_worldwide_is_trusted_over_the_form_question(self):
+        for loc in ("Worldwide", "Anywhere", "Global"):
+            with self.subTest(location=loc):
+                self.assertTrue(self._eligible(loc, self.FORM))
+
+    def test_the_question_phrasing_variants_are_all_caught(self):
+        for text in (
+            "Are you authorized to work in the US?",
+            "Are you eligible to work in the United States?",
+            "Are you legally able to work in the U.S.?",
+            "Are you currently based in the United States?",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self._eligible("Remote", text))
+
+
+    def test_a_city_plus_remote_listing_stays_open_without_a_us_signal(self):
+        """"Remote | Seattle, WA" offers a Remote option; it is the hiring form that gives
+        a US-only role away (below), not the city, so the listing alone is not restricted."""
+        for loc in ("Remote | Seattle, WA", "Chicago, IL or Remote", "San Francisco, CA; Remote"):
+            with self.subTest(location=loc):
+                self.assertTrue(self._eligible(loc))
+
+    def test_h1b_and_opt_sponsorship_questions_signal_a_us_role(self):
+        question = "Will you now or in the future require sponsorship for employment visa status (e.g. OPT, H-1B visa status)?"
+        self.assertFalse(self._eligible("Remote", question))
+        self.assertFalse(self._eligible("Remote", "We do not sponsor H-1B visas."))
+        self.assertTrue(self._eligible("Worldwide", question))
+        # the ExtraHop role: a Seattle office plus Remote, whose form asks about H-1B/OPT sponsorship
+        self.assertFalse(self._eligible("Remote | Seattle, WA", question))
+
+
+    def test_authorized_to_work_for_any_employer_in_the_us_is_a_us_only_role(self):
+        """PrizePicks: "You must be authorized to work for any employer in the U.S." and
+        "open to qualified applicants from anywhere in the U.S." parsed as worldwide."""
+        for text in (
+            "You must be authorized to work for any employer in the U.S.\xa0 We are unable to sponsor a visa.",
+            "While we are based in Atlanta, we are open to qualified applicants from anywhere in the U.S.",
+            "Candidates from anywhere in the United States are welcome.",
+        ):
+            with self.subTest(text=text[:50]):
+                self.assertFalse(self._eligible("Remote", text))
+
+    def test_anywhere_in_other_regions_is_not_read_as_us(self):
+        self.assertTrue(self._eligible("Remote", "We welcome applicants from anywhere in Africa or Europe."))
+
+    def test_a_non_us_sponsorship_question_does_not_trigger_the_us_rule(self):
+        self.assertTrue(self._eligible("Remote", "Do you require visa sponsorship to work in the UK?"))
+
+    def test_a_plain_remote_posting_stays_open(self):
+        self.assertTrue(self._eligible("Remote", "We build developer tools. Work from anywhere in your timezone."))
 
 
 if __name__ == "__main__":

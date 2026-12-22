@@ -137,6 +137,33 @@ class AgeCutoffTests(TempDBTestCase):
         ids = [j["id"] for j in get_catalog_jobs_needing_enrichment(limit=10, seen_after=catalog_seen_after())]
         self.assertEqual(ids, [3, 2])
 
+    def test_enrich_serves_jobs_with_no_description_before_ones_that_only_need_a_date(self):
+        """A job with no description can't be scored at all, while one that
+        only lacks a posting date already can, so the former go first within
+        the waiting queue (otherwise a small window is spent on dating)."""
+        now = datetime.now(timezone.utc).isoformat()
+        with connect() as conn:
+            # 4 is newest and already has a description (only its date is unchecked);
+            # 5 and 6 are in the queue with nothing to match on.
+            conn.execute("UPDATE catalog_jobs SET description_full='Has a description of the role.'"
+                         " WHERE id=3")
+            for cid in (4, 5, 6):
+                conn.execute(
+                    "INSERT INTO catalog_jobs (id, url_hash, title, url, first_seen, status, description_full)"
+                    " VALUES (?, ?, 'Engineer', ?, ?, 'active', ?)",
+                    (cid, f"c{cid}", f"https://example.com/{cid}", now,
+                     "Has a description of the role." if cid == 4 else ""),
+                )
+            for cid in (3, 4, 5, 6):
+                conn.execute(
+                    "INSERT INTO user_jobs (user_id, catalog_job_id, status) VALUES (?, ?, 'new')", (self.uid, cid)
+                )
+        ids = [j["id"] for j in get_catalog_jobs_needing_enrichment(limit=10, seen_after=catalog_seen_after())]
+        described = {3, 4}
+        first_described = min(ids.index(i) for i in described if i in ids)
+        last_empty = max(ids.index(i) for i in (5, 6))
+        self.assertLess(last_empty, first_described)
+
     def test_catalog_cutoff_uses_loosest_user_limit(self):
         other = create_user("other@test.com", display_name="Other")["id"]
         self._set_limit(7)

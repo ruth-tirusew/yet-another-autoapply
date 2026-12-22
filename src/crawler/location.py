@@ -180,6 +180,15 @@ _LATIN_AMERICA_CODES: frozenset[str] = frozenset(
 )
 _REGION_NAME_TO_CODES: dict[str, frozenset[str]] = {
     "north america": frozenset({"US", "CA", "MX"}),
+    # US-only regions that name no country: "Remote (West Coast)", "SF Bay Area".
+    "west coast": frozenset({"US"}),
+    "east coast": frozenset({"US"}),
+    "bay area": frozenset({"US"}),
+    "san francisco bay area": frozenset({"US"}),
+    "sf bay area": frozenset({"US"}),
+    "silicon valley": frozenset({"US"}),
+    "americas": frozenset({"US", "CA"}) | _LATIN_AMERICA_CODES,
+    "the americas": frozenset({"US", "CA"}) | _LATIN_AMERICA_CODES,
     "latin america": _LATIN_AMERICA_CODES,
     "latam": _LATIN_AMERICA_CODES,
     "south america": frozenset({"BR", "AR", "CL", "CO", "PE", "EC", "BO", "PY", "UY"}),
@@ -244,6 +253,47 @@ _LOCATED_IN_RE = re.compile(
     re.IGNORECASE,
 )
 _ONLY_SUFFIX_RE = re.compile(r"^(.+?)\s+only$", re.IGNORECASE)
+# "Are you legally authorized to work in the United States?" / "Are you
+# currently located in the US?" — application-form questions that sit at the
+# end of the page, far past the part of the description scanned for places.
+_US_VISA_RE = re.compile(
+    r"sponsor\w*[^\n]{0,120}?\b(?:h-?1b|opt|f-?1)\b|\b(?:h-?1b|opt)\b[^\n]{0,120}?sponsor",
+    re.IGNORECASE,
+)
+_US_WORK_AUTH_RE = re.compile(
+    r"(?:authorized|eligible|permitted|able)\s+(?:legally\s+)?to\s+work\s+(?:lawfully\s+)?(?:for\s+any\s+employer\s+)?in\s+the\s+"
+    r"(?:united\s+states|u\.?s\.?a?)\b"
+    r"|(?:applicants|candidates)\s+(?:residing\s+)?(?:from\s+)?anywhere\s+in\s+the\s+(?:united\s+states|u\.?s\.?a?)\b"
+    r"|currently\s+(?:located|based|residing|living)\s+in\s+the\s+(?:united\s+states|u\.?s\.?a?)\b",
+    re.IGNORECASE,
+)
+# Statements that a role is for US persons or US-located staff. Unlike the
+# application-form questions above, these are requirements the posting itself
+# makes, so they hold even when the board tags the job "Worldwide".
+_HARD_US_RE = re.compile(
+    r"\bITAR\b"
+    r"|\bU\.?S\.?\s+Persons?\b"
+    r"|\b(?:requires?|requiring|must\s+(?:be|hold|have)|need\s+to\s+be)\b[^.\n]{0,40}\bU\.?S\.?\s+citizen(?:ship)?\b"
+    r"|\bU\.?S\.?\s+citizenship\s+(?:is\s+)?(?:required|needed|mandatory)"
+    r"|\b(?:eligible\s+to\s+obtain|obtain\s+and\s+maintain|active)\b[^.\n]{0,40}\b(?:secret|top\s+secret|TS/SCI)?\s*(?:security\s+)?clearance\b"
+    r"|\b(?:top\s+secret|secret|TS/SCI)\s+(?:security\s+)?clearance\b"
+    r"|\bauthori[sz]ation\s+to\s+work\s+in\s+the\s+(?:united\s+states|u\.?s\.?a?)\b"
+    r"|\b(?:remote\s+and|(?:must|can|should|only|physically)(?:\s+be)?)\s+based\s+in\s+the\s+(?:united\s+states|u\.?s\.?a?)\b"
+    r"|\b(?:fully\s+)?remote\s+(?:position\s+)?(?:in|within)\s+the\s+(?:united\s+states|u\.?s\.?a?)\b"
+    r"|\bopen\s+only\s+to\s+candidates\s+(?:who\s+)?(?:currently\s+)?(?:live|reside|located)\s+in\s+the\s+(?:united\s+states|u\.?s\.?a?)\b",
+    re.IGNORECASE,
+)
+# A requirement line that opens with "Based in Malaysia ..." names the country
+# the hire must live in. Anchored to a line or bullet start so a company
+# blurb ("We are based in Berlin") does not count.
+_BASED_IN_LINE_RE = re.compile(
+    r"(?:^|[\n\r\u2022*\-\u2013])[^\S\r\n]*(?:based|located|residing|residen(?:ce|cy|t))\s+in\s+([a-z][a-z .\-]{1,30})",
+    re.IGNORECASE,
+)
+# "(France)" at the end of a title: "Customs AI Engineer (France)".
+_TITLE_COUNTRY_RE = re.compile(r"\(([^()]{2,30})\)\s*$")
+# "Senior Platform Engineer - US Remote" / "US-based Engineer".
+_TITLE_US_RE = re.compile(r"\b(?:US|U\.S\.|USA)[\s-]+(?:remote|based)\b", re.IGNORECASE)
 # ATS location strings use US states as the restriction: "Remote (Any State)",
 # "Remote-MO". The country names above never match those.
 _US_POSTAL_CODES = frozenset(
@@ -261,6 +311,33 @@ class ParsedLocation:
     is_worldwide: bool
     allowed_country_codes: frozenset[str] | None
     restriction_label: str = ""
+
+
+# "Anywhere in France, Belgium and Spain": a worldwide-sounding word qualified
+# by a place means anywhere *within that place*. "Anywhere in the world" is
+# still worldwide.
+_ANYWHERE_IN_RE = re.compile(
+    r"\b(?:anywhere|worldwide|global(?:ly)?)\s+(?:in|within|across|from)\s+(?:the\s+)?(?P<place>.+)$",
+    re.IGNORECASE,
+)
+_WORLD_WORDS = {"world", "globe", "planet", "world wide", "worldwide"}
+
+
+def _anywhere_in_codes(loc: str) -> set[str]:
+    """Country codes named after "anywhere in", or none if it names the whole world
+    or a place we cannot resolve (which stays worldwide rather than being rejected)."""
+    m = _ANYWHERE_IN_RE.search(loc or "")
+    if not m:
+        return set()
+    place = m.group("place").strip(" .")
+    if _normalize_token(place) in _WORLD_WORDS:
+        return set()
+    codes = set(_extract_remote_country_codes(f"Remote - {place}"))
+    for token in re.split(r",|/|&|\band\b|\bor\b", place, flags=re.IGNORECASE):
+        code = _token_to_code(token.strip(" ."))
+        if code:
+            codes.add(code)
+    return codes
 
 
 def _worldwide_markers() -> tuple[str, ...]:
@@ -303,8 +380,34 @@ def _restricted_markers() -> tuple[str, ...]:
     return tuple(out)
 
 
+# Punctuation boards wrap around or append to a location without changing its
+# meaning: "-REMOTE, USA-", "Europe*" (footnote marker), "Canada +".
+_EDGE_DECORATION = " \t-–—•·|*+†"
+
+
+def _unwrap_parens(text: str) -> str:
+    """"(Canada - Remote (ON or BC only))" -> "Canada - Remote (ON or BC only)".
+
+    Only a single pair that encloses the whole string is removed: in
+    "(Remote) USA" the first parenthesis closes early, so it is left alone.
+    """
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        for index, char in enumerate(text):
+            depth += (char == "(") - (char == ")")
+            if depth == 0 and index < len(text) - 1:
+                return text
+        text = text[1:-1].strip(_EDGE_DECORATION)
+    return text
+
+
+def _clean_location(text: str) -> str:
+    return _unwrap_parens((text or "").strip(_EDGE_DECORATION))
+
+
 def _normalize_token(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").lower().strip().rstrip("."))
+    cleaned = re.sub(r"\s+", " ", (text or "").lower().strip(_EDGE_DECORATION))
+    return cleaned.rstrip(".")
 
 
 def _token_to_code(token: str) -> str | None:
@@ -463,8 +566,18 @@ def _extract_remote_country_codes(location: str) -> set[str]:
     return codes
 
 
-def _extract_description_country_codes(description: str) -> set[str]:
+def _extract_description_country_codes(description: str, location: str = "") -> set[str]:
     codes: set[str] = set()
+    # A role that says "Worldwide" is trusted over a generic US-compliance
+    # question; anything vaguer ("Remote", a US region) is not.
+    if not _has_worldwide_marker(location) and (
+        _US_WORK_AUTH_RE.search(description or "") or _US_VISA_RE.search(description or "")
+    ):
+        codes.add("US")
+    if _HARD_US_RE.search(description or ""):
+        codes.add("US")
+    for match in _BASED_IN_LINE_RE.finditer(description or ""):
+        codes.update(_tokens_to_codes_safe(match.group(1).split(" available ")[0].split(" with ")[0]))
     desc = (description or "")[:4000]
     for match in _DESCRIPTION_COUNTRY_RE.finditer(desc[:300]):
         codes.update(_tokens_to_codes(match.group(1)))
@@ -478,6 +591,17 @@ def _extract_description_country_codes(description: str) -> set[str]:
     return codes
 
 
+def title_country_codes(title: str) -> set[str]:
+    """Countries a job title restricts the role to, e.g. "Engineer (France)"."""
+    codes: set[str] = set()
+    match = _TITLE_COUNTRY_RE.search(title or "")
+    if match:
+        codes |= _tokens_to_codes_safe(match.group(1))
+    if _TITLE_US_RE.search(title or ""):
+        codes.add("US")
+    return codes
+
+
 def _location_is_bare_remote(loc: str) -> bool:
     normalized = _normalize_token(loc)
     return normalized in {"remote", "fully remote", "100% remote", "work from home", "wfh"}
@@ -488,13 +612,61 @@ def _has_worldwide_marker(text: str) -> bool:
     return any(marker in lower for marker in _worldwide_markers())
 
 
+def says_worldwide(location: str) -> bool:
+    """True when the listed location itself says worldwide / anywhere / global."""
+    return _has_worldwide_marker(_clean_location(location))
+
+
+def country_name(code: str) -> str:
+    """A readable name for an ISO code ("ET" -> "Ethiopia"); the code itself if unknown."""
+    names = [k for k, v in _COUNTRY_NAME_TO_CODE.items() if v == (code or "").upper() and len(k) > 3 and k not in ("usa", "u.s.a.")]
+    return max(names, key=len).title() if names else (code or "")
+
+
+# Words that may sit beside "remote" in a location without naming a place.
+# Africa is included on purpose: a role open to Africa is open to this candidate.
+_GENERIC_LOCATION_WORDS = frozenset(
+    "remote remotely job worker workers position role work working from home anywhere worldwide world "
+    "global globally international everywhere the in of to any all and or only fully first friendly "
+    "flexible distributed virtual online telecommute telework wfh location locations office offices "
+    "eligible worldwide-remote full time part contract contractor freelance permanent a an is are "
+    "candidates candidate africa african east sub saharan".split()
+)
+_PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff]")
+
+
+def _names_an_unresolved_place(location: str) -> bool:
+    """True when a remote location carries words that are not generic, i.e. a place
+    (a city, region or "Europe-based") the parser could not turn into countries."""
+    words = re.findall(r"[^\W\d_]+", _PRIVATE_USE_RE.sub(" ", location).lower())
+    return any(w not in _GENERIC_LOCATION_WORDS for w in words)
+
+
 def parse_job_location(location: str = "", description: str = "") -> ParsedLocation:
-    loc = (location or "").strip()
+    """Parse a location, treating "remote" plus a place we cannot resolve as restricted.
+
+    "Remote / USA", "Remote - Tallinn, Tartu" or "Remote (Europe-based candidates
+    only)" are not open to anyone; only a location with nothing but generic words
+    beside "remote" (or "worldwide", "anywhere") counts as worldwide.
+    """
+    cleaned = _PRIVATE_USE_RE.sub("", location or "").strip()
+    parsed = _parse_job_location(cleaned, description)
+    if parsed.is_worldwide and cleaned and _names_an_unresolved_place(cleaned):
+        return ParsedLocation(
+            is_worldwide=False,
+            allowed_country_codes=frozenset(),
+            restriction_label=cleaned,
+        )
+    return parsed
+
+
+def _parse_job_location(location: str = "", description: str = "") -> ParsedLocation:
+    loc = _clean_location(location)
     loc_lower = loc.lower()
     desc = description or ""
 
     remote_codes = _extract_remote_country_codes(loc)
-    desc_codes = _extract_description_country_codes(desc)
+    desc_codes = _extract_description_country_codes(desc, loc)
     office_codes = _extract_office_country_codes(loc)
     allowed = remote_codes | desc_codes | office_codes
 
@@ -515,6 +687,8 @@ def parse_job_location(location: str = "", description: str = "") -> ParsedLocat
         qualifier_code = _token_to_code(comma_parts[1])
         if qualifier_code:
             allowed.add(qualifier_code)
+
+    allowed |= _anywhere_in_codes(loc)
 
     if _has_worldwide_marker(loc) and not allowed:
         return ParsedLocation(is_worldwide=True, allowed_country_codes=None)

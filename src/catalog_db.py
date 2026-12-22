@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import struct
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from collections import Counter
@@ -770,10 +770,14 @@ def sync_catalog_to_user(
               AND cj.id NOT IN (
                 SELECT catalog_job_id FROM user_jobs WHERE user_id = ?
               ){age_sql}
-            ORDER BY cj.last_seen DESC
+            ORDER BY EXISTS (
+                SELECT 1 FROM target_companies tc
+                WHERE tc.user_id = ? AND tc.enabled = 1
+                  AND tc.ats_type = cj.ats_type AND tc.company_slug = cj.company_slug
+              ) DESC, cj.last_seen DESC
             LIMIT ?
             """,
-            (uid, *age_params, limit),
+            (uid, *age_params, uid, limit),
         ).fetchall()
         count = 0
         for row in rows:
@@ -788,6 +792,18 @@ def sync_catalog_to_user(
     if count:
         print(f"  Synced {count} catalog jobs to user {uid}")
     return count
+
+
+def catalog_age_days(now: datetime | None = None) -> float | None:
+    """Days since any catalog posting was last seen by a crawl; ``None`` if empty."""
+    with connect() as conn:
+        row = conn.execute("SELECT MAX(last_seen) AS newest FROM catalog_jobs").fetchone()
+    if not row or not row["newest"]:
+        return None
+    newest = datetime.fromisoformat(row["newest"])
+    if newest.tzinfo is None:
+        newest = newest.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - newest).total_seconds() / 86400
 
 
 def get_catalog_url_hashes() -> set[str]:
@@ -820,15 +836,19 @@ def get_catalog_jobs_needing_enrichment(limit: int = 100, *, seen_after: str | N
                 OR (COALESCE(date_posted, '') = '' AND date_posted_checked_at IS NULL)
               ){age_sql}
             -- Jobs waiting in someone's 'new' queue first (match skips them
-            -- until they have a description), then never-attempted jobs,
-            -- then the longest since their last attempt, so dead links
-            -- (404s, timeouts) rotate to the back instead of filling every
-            -- run's window. Freshest first within each group.
+            -- until they have a description), and within those the ones with
+            -- no description at all: they cannot be scored until fetched,
+            -- whereas jobs that only lack a posting date can already be
+            -- matched. Then never-attempted jobs, then the longest since
+            -- their last attempt, so dead links (404s, timeouts) rotate to
+            -- the back instead of filling every run's window. Freshest first
+            -- within each group.
             ORDER BY
               EXISTS (
                 SELECT 1 FROM user_jobs uj
                 WHERE uj.catalog_job_id = catalog_jobs.id AND uj.status = 'new'
               ) DESC,
+              (description_full IS NULL OR description_full = '') DESC,
               date_posted_checked_at IS NOT NULL,
               date_posted_checked_at,
               first_seen DESC

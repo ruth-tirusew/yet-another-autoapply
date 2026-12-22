@@ -21,5 +21,10 @@ def get(url: str, **kwargs) -> requests.Response:
     return requests.get(url, headers=HEADERS, **kwargs)
 
 
+# A company's own ATS API returns the whole posting; keep it, so matching does
+# not have to scrape a JavaScript-rendered page (which yields nothing usable).
+FULL_DESCRIPTION_CHARS = 8000
+
+
 def clean(text: str, limit: int = 350) -> str:
     return BeautifulSoup(str(text), "lxml").get_text(separator=" ").strip()[:limit]

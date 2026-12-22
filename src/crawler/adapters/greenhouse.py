@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import time
 
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, is_worldwide, normalize_job
-from src.crawler.http import clean, get
+from src.crawler.http import FULL_DESCRIPTION_CHARS, clean, get
 
 
 class GreenhouseAdapter(BaseAdapter):
@@ -81,7 +82,7 @@ class GreenhouseAdapter(BaseAdapter):
                     location=loc,
                     # updated_at moves on every edit; first_published is the posting date.
                     date_posted=item.get("first_published", ""),
-                    description=clean(item.get("content", "")),
+                    description=clean(html.unescape(item.get("content", "")), FULL_DESCRIPTION_CHARS),
                     source_id=str(item.get("id", "")),
                     source_tier="native",
                     company_slug=slug,

@@ -10,6 +10,7 @@ from src.crawler.location import (
     candidate_matches_location,
     is_worldwide as _is_worldwide,
     parse_job_location,
+    title_country_codes,
 )
 from src.keywords import is_relevant as _is_relevant
 from src.settings import get_config
@@ -87,6 +88,10 @@ def is_job_eligible(
     description = job.get("description_full") or job.get("description_short") or ""
     parsed = parse_job_location(location, description)
     cc = candidate_country_code(resume)
+
+    title_codes = title_country_codes(job.get("title") or "")
+    if title_codes and cc and cc not in title_codes:
+        return False, f"Title restricts the role to {', '.join(sorted(title_codes))}; candidate is {cc}"
 
     if parsed.allowed_country_codes:
         return candidate_matches_location(parsed, cc)

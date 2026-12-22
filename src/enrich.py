@@ -91,6 +91,66 @@ def _greenhouse_lookup(url: str, company: str) -> tuple[str, bool]:
     return (f"{header}\n\n{text}".strip()[:15000] if text else ""), False
 
 
+_ASHBY_JOB_URL = re.compile(r"https?://jobs\.ashbyhq\.com/(?P<slug>[^/?#]+)/(?P<id>[0-9a-fA-F-]{36})")
+_LEVER_JOB_URL = re.compile(r"https?://jobs(?:\.eu)?\.lever\.co/(?P<slug>[^/?#]+)/(?P<id>[0-9a-fA-F-]{36})")
+
+
+def _ashby_board(slug: str) -> dict[str, dict] | None:
+    """The board's postings keyed by id, or None if the board could not be read.
+
+    Ashby's public API has no single-posting endpoint, so every job at one
+    company shares one fetch of its board within a run.
+    """
+    cache = _ASHBY_BOARDS
+    if slug not in cache:
+        r = get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=FETCH_TIMEOUT_SECONDS)
+        cache[slug] = {j.get("id"): j for j in (r.json() or {}).get("jobs", [])} if r.status_code == 200 else None
+    return cache[slug]
+
+
+_ASHBY_BOARDS: dict[str, dict[str, dict] | None] = {}
+
+
+def _ashby_lookup(url: str) -> tuple[str, bool]:
+    """(text, closed) for a jobs.ashbyhq.com link; those pages are JavaScript-rendered."""
+    m = _ASHBY_JOB_URL.match(url)
+    if not m:
+        return "", False
+    board = _ashby_board(m.group("slug"))
+    if board is None:
+        return "", False
+    job = board.get(m.group("id").lower()) or board.get(m.group("id"))
+    if job is None:
+        return "", True  # the board loaded but no longer lists the posting
+    text = (job.get("descriptionPlain") or "").strip()
+    if not text:
+        text = BeautifulSoup(html.unescape(job.get("descriptionHtml") or ""), "lxml").get_text(separator="\n", strip=True)
+    location = job.get("location")
+    header = f"Location: {location}" if location else ""
+    return (f"{header}\n\n{text}".strip()[:15000] if text else ""), False
+
+
+def _lever_lookup(url: str) -> tuple[str, bool]:
+    """(text, closed) for a jobs.lever.co link."""
+    m = _LEVER_JOB_URL.match(url)
+    if not m:
+        return "", False
+    host = "api.eu.lever.co" if ".eu." in url else "api.lever.co"
+    r = get(f"https://{host}/v0/postings/{m.group('slug')}/{m.group('id')}", timeout=FETCH_TIMEOUT_SECONDS)
+    if r.status_code in _CLOSED_STATUSES:
+        return "", True
+    if r.status_code != 200:
+        return "", False
+    data = r.json() or {}
+    parts = [data.get("descriptionPlain") or ""]
+    for block in data.get("lists") or []:
+        content = BeautifulSoup(html.unescape(block.get("content") or ""), "lxml").get_text(separator="\n", strip=True)
+        parts.append(f"{block.get('text', '')}\n{content}")
+    parts.append(data.get("additionalPlain") or "")
+    text = "\n\n".join(p.strip() for p in parts if p and p.strip())
+    return text[:15000], False
+
+
 def _extract_text(html: str, url: str) -> str:
     soup = BeautifulSoup(html, "lxml")
     for tag in soup.select("script, style, nav, header, footer, aside"):
@@ -199,6 +259,10 @@ def enrich_jobs(
                 api_text, api_closed = _workday_lookup(url)
                 if not api_text and not api_closed:
                     api_text, api_closed = _greenhouse_lookup(url, job.get("company", ""))
+                if not api_text and not api_closed:
+                    api_text, api_closed = _ashby_lookup(url)
+                if not api_text and not api_closed:
+                    api_text, api_closed = _lever_lookup(url)
                 if api_closed:
                     update_catalog_job(job["id"], **fields)
                     expire_catalog_jobs([job["id"]])

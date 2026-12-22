@@ -6,7 +6,7 @@ import time
 
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, is_worldwide, normalize_job
-from src.crawler.http import clean, get
+from src.crawler.http import FULL_DESCRIPTION_CHARS, clean, get
 
 
 def _block_content(content) -> str:
@@ -98,7 +98,7 @@ class LeverAdapter(BaseAdapter):
                     url=url,
                     location=loc or "Remote",
                     date_posted=item.get("createdAt", ""),
-                    description=clean(desc),
+                    description=clean(desc, FULL_DESCRIPTION_CHARS),
                     source_id=str(item.get("id", "")),
                     source_tier="native",
                     company_slug=slug,
