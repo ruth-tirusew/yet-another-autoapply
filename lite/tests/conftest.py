@@ -38,7 +38,7 @@ def conn():
         c = connect()
     except Exception as e:  # no database reachable
         pytest.skip(f"test Postgres not reachable: {e}")
-    c.execute("drop table if exists crawl_runs, profile_chunks, profile, jobs, boards cascade")
+    c.execute("drop table if exists job_notifications, crawl_runs, profile_chunks, profile, jobs, boards cascade")
     migrate(c)
     yield c
     c.close()

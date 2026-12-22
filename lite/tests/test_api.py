@@ -91,3 +91,41 @@ def test_stats_endpoint(client, conn):
     s = client.get("/api/stats", headers=HEADERS).json()
     assert s["active"] == 1 and s["awaiting_embedding"] == 1
 
+
+def test_the_cron_reports_a_digest_skip_when_smtp_is_not_configured(client, monkeypatch):
+    from api import index
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setattr(index, "run_crawl", lambda conn, budget_seconds: {"boards": 0})
+    r = client.get("/api/cron/crawl", headers={"Authorization": "Bearer cron-secret"})
+    assert r.status_code == 200 and "SMTP not configured" in r.json()["digest"]["skipped"]
+
+
+def test_a_mail_failure_does_not_fail_the_cron(client, monkeypatch):
+    from api import index
+
+    def boom(conn):
+        raise ConnectionRefusedError("smtp down")
+
+    monkeypatch.setattr(index, "run_crawl", lambda conn, budget_seconds: {"boards": 0})
+    monkeypatch.setattr(index, "send_digest", boom)
+    r = client.get("/api/cron/crawl", headers={"Authorization": "Bearer cron-secret"})
+    assert r.status_code == 200 and "ConnectionRefusedError" in r.json()["digest"]["error"]
+
+
+def test_digest_endpoint_needs_admin_and_supports_dry_run(client, conn):
+    assert client.post("/api/digest").status_code == 401
+    assert client.post("/api/digest", headers={"Authorization": "Bearer cron-secret"}).status_code == 401
+    upsert_job(conn, {**make_job("Python Backend Engineer"), "date_posted": "2099-01-01T00:00:00+00:00"})
+    embed_pending(conn, fake_embed)
+    client.put("/api/profile", headers=HEADERS, json={"cv_text": "Python backend engineer.", "country": "ET"})
+    r = client.post("/api/digest?dry_run=true", headers=HEADERS)
+    assert r.status_code == 200 and r.json()["dry_run"] is True and r.json()["count"] == 1
+
+
+def test_digest_endpoint_reports_smtp_failures_as_502(client, conn, monkeypatch):
+    from api import index
+
+    monkeypatch.setattr(index, "send_digest", lambda conn, dry_run=False: (_ for _ in ()).throw(ConnectionRefusedError("down")))
+    r = client.post("/api/digest", headers=HEADERS)
+    assert r.status_code == 502 and "Could not send email" in r.json()["detail"]

@@ -18,6 +18,7 @@ from jobcrawl.catalog import recompute_eligibility, stats  # noqa: E402
 from jobcrawl.config import candidate_country, crawl_budget_seconds, env  # noqa: E402
 from jobcrawl.crawl import run_crawl  # noqa: E402
 from jobcrawl.db import connect  # noqa: E402
+from jobcrawl.notify import send_digest  # noqa: E402
 from jobcrawl.rank import rank_jobs  # noqa: E402
 
 app = FastAPI(title="Job crawler (lite)", docs_url=None, redoc_url=None)
@@ -61,7 +62,11 @@ def _crawl_then_embed() -> dict:
             embedded = embed_mod.embed_pending(conn, embedder(), deadline=started + budget - 10)
         except RuntimeError as e:  # e.g. VOYAGE_API_KEY not set: the crawl still stands
             embedded = {"embedded": 0, "error": str(e)}
-        return {"crawl": crawl, "embed": embedded}
+        try:
+            digest = send_digest(conn)
+        except Exception as e:  # a mail problem must not fail the crawl that already saved its work
+            digest = {"sent": 0, "error": f"{type(e).__name__}: {e}"}
+        return {"crawl": crawl, "embed": embedded, "digest": digest}
     finally:
         conn.close()
 
@@ -86,6 +91,19 @@ def embed_now(limit: int = Query(500, ge=1, le=5000)) -> dict:
     conn = connect()
     try:
         return embed_mod.embed_pending(conn, embedder(), limit=limit)
+    finally:
+        conn.close()
+
+
+@app.post("/api/digest", dependencies=[Depends(admin)])
+def digest_now(dry_run: bool = False) -> dict:
+    """Send the digest now, or with ``dry_run=true`` show what it would say without sending or remembering anything."""
+    conn = connect()
+    try:
+        try:
+            return send_digest(conn, dry_run=dry_run)
+        except OSError as e:  # smtplib and ssl failures (refused, timeout, bad login, TLS) are OSErrors
+            raise HTTPException(status_code=502, detail=f"Could not send email: {e}")
     finally:
         conn.close()
 

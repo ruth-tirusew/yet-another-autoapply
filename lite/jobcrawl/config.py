@@ -93,3 +93,52 @@ def get_config() -> dict:
         },
     }
 
+
+# --- email digest -----------------------------------------------------------------------------
+
+
+def smtp_host() -> str:
+    return env("SMTP_HOST")
+
+
+def smtp_port() -> int:
+    return env_int("SMTP_PORT", 587)
+
+
+def smtp_user() -> str:
+    return env("SMTP_USER")
+
+
+def smtp_password() -> str:
+    return os.environ.get("SMTP_PASSWORD", "")
+
+
+def smtp_security() -> str:
+    """"ssl" (implicit TLS, the usual choice on port 465), "starttls" (port 587), or "none" (local testing only)."""
+    explicit = env("SMTP_SECURITY").lower()
+    if explicit in ("ssl", "starttls", "none"):
+        return explicit
+    return "ssl" if smtp_port() == 465 else "starttls"
+
+
+def mail_from() -> str:
+    return env("MAIL_FROM") or smtp_user()
+
+
+def mail_to() -> list[str]:
+    return [a.strip() for a in (env("MAIL_TO") or smtp_user()).split(",") if a.strip()]
+
+
+def digest_max_jobs() -> int:
+    return env_int("DIGEST_MAX_JOBS", 15)
+
+
+def digest_min_similarity() -> float:
+    try:
+        return float(env("DIGEST_MIN_SIMILARITY") or 0.0)
+    except ValueError:
+        return 0.0
+
+
+def app_url() -> str:
+    return env("APP_URL").rstrip("/")

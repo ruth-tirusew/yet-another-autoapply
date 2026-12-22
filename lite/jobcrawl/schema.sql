@@ -57,6 +57,13 @@ create table if not exists profile_chunks (
     embedding  vector(__DIM__) not null
 );
 
+-- Jobs already put in a digest, keyed so the same role from two sources is only mentioned once.
+create table if not exists job_notifications (
+    key      text primary key,
+    job_id   bigint,
+    sent_at  timestamptz not null default now()
+);
+
 create table if not exists crawl_runs (
     id           bigserial primary key,
     started_at   timestamptz not null default now(),

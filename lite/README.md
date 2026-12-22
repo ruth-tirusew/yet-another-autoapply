@@ -51,6 +51,23 @@ carries no descriptions to embed). It is single-user.
 6. **First crawl** (or wait for the cron): `curl -X POST .../api/crawl -H "Authorization: Bearer $ADMIN_TOKEN"`.
    Then open the site root for the ranked list, or `GET /api/jobs?limit=50&min_similarity=0.3`.
 
+## Email digest
+
+After each cron crawl, the app emails you the best matches it has not told you about yet: a plain-text and HTML
+message headed "3 new jobs you can apply to (22 Dec)", listing each role with its company, location, match score,
+posting date and link. It says nothing when there is nothing new, so no empty emails.
+
+- **Setup:** set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` and `MAIL_TO` (and `APP_URL` for the "see all
+  matches" link). Port 465 uses implicit TLS and 587 uses STARTTLS; `SMTP_SECURITY` overrides that. For Gmail use an
+  app password. Many hosts block outbound port 25, so use 587 or 465.
+- **What counts as new:** a job is remembered only after the email is accepted by your SMTP server, so a failed send is
+  retried at the next run. The same role listed by two sources is mentioned once.
+- **Volume:** `DIGEST_MAX_JOBS` (default 15) caps one email and `DIGEST_MIN_SIMILARITY` sets a floor. Match scores are
+  cosine similarities, not percentages; look at a few real ones with `GET /api/jobs` before choosing a floor.
+- **First email:** the first digest after you upload a CV lists the top matches among everything already crawled. Use
+  `POST /api/digest?dry_run=true` to preview it (nothing is sent or remembered).
+- A mail problem never fails the crawl; the cron response reports it under `digest`.
+
 ## Endpoints
 
 | Method | Path | Auth | |
@@ -61,6 +78,7 @@ carries no descriptions to embed). It is single-user.
 | POST | `/api/embed?limit=500` | `ADMIN_TOKEN` | embed jobs that have no vector yet |
 | PUT | `/api/profile` | `ADMIN_TOKEN` | `{cv_text, country}`: embed the CV, re-judge eligibility |
 | GET | `/api/jobs` | `ADMIN_TOKEN` | ranked matches (`limit`, `min_similarity`, `max_age_days`) |
+| POST | `/api/digest?dry_run=false` | `ADMIN_TOKEN` | send the digest now, or preview it with `dry_run=true` |
 | GET | `/api/stats` | `ADMIN_TOKEN` | catalog, embedding and board-rotation counts |
 
 An unset `ADMIN_TOKEN` or `CRON_SECRET` never matches, so a forgotten variable denies access instead of opening it.
@@ -98,7 +116,7 @@ pip install -r requirements-dev.txt
 pytest tests          # uses postgresql://postgres:test@127.0.0.1:54329/lite unless DATABASE_URL is set
 ```
 
-The Voyage client is tested against mocked responses only. It has not been run against the live API, and nothing has
+The Voyage client is tested against mocked responses only, and the SMTP code against a faked `smtplib` plus one real send to a local MailHog server (plain SMTP only; TLS and login against a real provider are untested). It has not been run against the live API, and nothing has
 been deployed to Vercel.
 
 ## Keeping it in step with the main app

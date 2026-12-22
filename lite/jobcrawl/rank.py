@@ -16,7 +16,8 @@ from jobcrawl.config import max_posting_age_days
 _RANK = """
 with scored as (
     select j.id, j.fingerprint, j.title, j.company, j.location, j.url, j.salary,
-           j.posted_at, j.first_seen, s.sim
+           j.posted_at, j.first_seen, s.sim,
+           coalesce(nullif(j.fingerprint, ''), j.id::text) as notify_key
     from jobs j
     cross join lateral (
         select avg(t.sim) as sim from (
@@ -28,13 +29,16 @@ with scored as (
     ) s
     where j.status = 'active' and j.eligible and j.embedding is not null
       and coalesce(j.posted_at, j.first_seen) >= now() - make_interval(days => %(age)s)
+      and (not %(only_new)s or not exists (
+            select 1 from job_notifications n
+            where n.key = coalesce(nullif(j.fingerprint, ''), j.id::text)))
 ),
 deduped as (
     select distinct on (coalesce(nullif(fingerprint, ''), id::text)) *
     from scored
     order by coalesce(nullif(fingerprint, ''), id::text), sim desc
 )
-select id, title, company, location, url, salary, posted_at, first_seen, round(sim::numeric, 4) as similarity
+select id, notify_key, title, company, location, url, salary, posted_at, first_seen, round(sim::numeric, 4) as similarity
 from deduped
 where sim >= %(min_sim)s
 order by sim desc
@@ -49,7 +53,9 @@ def rank_jobs(
     min_similarity: float = 0.0,
     topk: int = 3,
     max_age_days: int | None = None,
+    only_new: bool = False,
 ) -> list[dict]:
+    """``only_new`` hides jobs a digest email already mentioned."""
     return conn.execute(
         _RANK,
         {
@@ -57,5 +63,6 @@ def rank_jobs(
             "age": max_age_days if max_age_days is not None else max_posting_age_days(),
             "min_sim": min_similarity,
             "limit": limit,
+            "only_new": only_new,
         },
     ).fetchall()
