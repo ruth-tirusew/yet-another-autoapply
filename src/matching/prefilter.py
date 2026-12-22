@@ -135,7 +135,10 @@ def prefilter_job(
 
     job = dict(row)
     job_title = job.get("title") or ""
-    job_description = job.get("description_full") or job.get("description_short") or ""
+    # The short description is a ~350-char snippet, often company boilerplate;
+    # skipping is terminal, so only a full description may decide it. Without
+    # one the job stays 'new' and is prefiltered after enrichment fills it in.
+    job_description = job.get("description_full") or ""
     if not job_description.strip():
         return None
 
@@ -151,6 +154,20 @@ def prefilter_job(
         return None  # posting has no extractable content to prefilter against
 
     retrieved = retriever.retrieve(chunk_reqs, job_key=job_key)
+    if retriever.backend != "vector":
+        # Lexical scores are max-normalized per requirement, so they are not
+        # on the cosine scale the thresholds below were set for. Skipping on
+        # them would terminally reject jobs just because the embedding
+        # backend was down, so fail open: leave the job unscored (NULL passes
+        # the match gate and is retried by the next prefilter run).
+        log_application_event(
+            user_job_id,
+            "prefilter_degraded",
+            {"vector_variant": variant, "retrieval": retriever.backend, "warning": retriever.warning},
+            user_id=uid,
+        )
+        return None
+
     score = retriever.coverage_hint(retrieved)
 
     vector_min = float(cfg.get("vector_min_score", 0.35))
@@ -163,6 +180,7 @@ def prefilter_job(
             user_id=uid,
             vector_score=score,
             status="skipped",
+            classified_by="vector_prefilter",
             match_summary=f"SKIP — vector score {score:.2f} below {vector_min}",
         )
         log_application_event(
@@ -184,6 +202,7 @@ def prefilter_job(
             user_id=uid,
             vector_score=score,
             status="skipped",
+            classified_by="vector_prefilter",
             match_summary=f"SKIP — vector score {score:.2f} below LLM threshold {vector_llm_min}",
         )
         log_application_event(
@@ -204,13 +223,18 @@ def prefilter_all(limit: int = 500, user_id: int | None = None) -> dict[str, int
     if not cfg.get("vector_prefilter_enabled", True):
         return {"scored": 0, "skipped": 0}
 
-    jobs = get_jobs_by_status("new", limit=limit, user_id=uid)
+    # Select only jobs that still need a score. Filtering in Python after a
+    # LIMIT let already-scored and undescribed jobs fill the window, so jobs
+    # enriched later were never reached.
+    jobs = get_jobs_by_status(
+        "new", limit=limit, user_id=uid, require_description=True, unscored_only=True
+    )
+    if not jobs:
+        return {"scored": 0, "skipped": 0}
     batch = PrefilterBatch.build(uid)
     scored = 0
     skipped = 0
     for job in jobs:
-        if job.get("vector_score") is not None:
-            continue
         result = prefilter_job(job["id"], user_id=uid, context=batch)
         if result is None:
             continue

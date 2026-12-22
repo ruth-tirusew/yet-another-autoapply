@@ -110,7 +110,7 @@ flowchart LR
 | **Prefilter** | `src/prefilter.py` (impl in `src/matching/prefilter.py`) | Chunked resume/posting similarity gate before expensive LLM matching. |
 | **Match** | `src/matcher.py`, `src/matching/` | Extracts each posting's requirements, retrieves resume evidence per requirement, judges each one, then recomputes scores deterministically. Moves strong matches to `queued`. |
 | **Generate** | `src/tailor.py`, `src/cover_letter.py` | Tailored CV + cover letter under `data/applications/<job_id>/`. |
-| **Export** | `src/crawler/export.py` | Writes `jobs_results.xlsx`. |
+| **Export** | `src/crawler/export.py` | Builds the Excel workbook in memory; the web UI streams it as a download (`/export/jobs.xlsx`), the CLI `export` command writes a file. |
 
 Run everything:
 
@@ -118,7 +118,7 @@ Run everything:
 python cli.py pipeline
 ```
 
-Or stage by stage: `crawl`, `enrich`, `sync`, `recheck-eligibility`, `prefilter`, `match`, `generate`, `export`.
+Or stage by stage: `crawl`, `enrich`, `sync`, `recheck-eligibility`, `prefilter`, `match`, `generate`. Export is on demand (Download Excel button or `export` command).
 
 ---
 
@@ -235,7 +235,6 @@ Sources are stored in the database (`user_sources`). Adapter types:
 | `smartrecruiters` | SmartRecruiters job listings |
 | `target_companies` | Per-user target company career pages |
 | `job_board_aggregator` | Cross-ATS aggregator microservice |
-| `ever_jobs` | External aggregator microservice |
 | `legacy` | Hand-written scrapers |
 
 **Source discovery** probes [awesome-job-boards](https://github.com/tramcar/awesome-job-boards) and can auto-register feeds.
@@ -423,7 +422,7 @@ Templates compile from JSON presets into Jinja HTML and render through WeasyPrin
 | **Applicant** | Contact info, portfolio, LinkedIn, GitHub URLs |
 | **Auto-apply** | Enable on approve, daily cap, headless, IMAP OTP fetch |
 | **Cover letter** | Max words, tone |
-| **Integrations** | Ever Jobs, scheduler, source discovery |
+| **Integrations** | Scheduler, source discovery |
 
 ---
 
@@ -620,7 +619,7 @@ If too many good jobs are skipped after the switch, lower `matching.vector_min_s
 | `match [--limit N] [--all]` | Score new jobs |
 | `generate` | Tailor CV + cover letter for queued jobs |
 | `pipeline` | Full pipeline run |
-| `export` | Write Excel |
+| `export` | Write Excel to a file (the web UI downloads instead) |
 | `sources` | List enabled sources |
 | `discover [--limit N]` | Probe awesome-job-boards |
 | `review serve` | Start web UI |

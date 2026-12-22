@@ -50,10 +50,12 @@ class CvTemplatePreset(BaseModel):
         return [
             SectionPreset(id="basics", visible=True),
             SectionPreset(id="summary", visible=True),
+            SectionPreset(id="skills", visible=True, title="Skills", style="inline"),
             SectionPreset(id="work", visible=True, title="Experience"),
             SectionPreset(id="projects", visible=True, title="Projects"),
+            SectionPreset(id="certificates", visible=True, title="Certifications"),
             SectionPreset(id="education", visible=True, title="Education"),
-            SectionPreset(id="skills", visible=True, title="Skills", style="inline"),
+            SectionPreset(id="languages", visible=True, title="Languages"),
         ]
 
 

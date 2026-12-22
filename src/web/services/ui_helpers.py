@@ -13,7 +13,6 @@ STAGE_LABELS: dict[str, str] = {
     "prefilter": "Vector prefilter",
     "match": "Match",
     "generate": "Generate",
-    "export": "Export",
     "done": "Done",
     "error": "Error",
     "idle": "Idle",
@@ -129,13 +128,12 @@ def pipeline_stages(readiness: dict[str, Any]) -> list[dict[str, Any]]:
 
     stage_defs = [
         ("crawl", "Crawl catalog", total, True, "Platform sources"),
+        ("sync", "Sync", counts.get("new", 0), True, "New in your queue"),
         ("enrich", stage_label("enrich"), readiness.get("jobs_needing_enrich", 0), True, "Catalog descriptions"),
         ("embed", "Embed", total, True, "Vector index"),
-        ("sync", "Sync", counts.get("new", 0), True, "New in your queue"),
         ("prefilter", "Prefilter", counts.get("new", 0), True, "Vector gate"),
         ("match", "Match", matched, True, "ATS scoring"),
         ("generate", "Generate", readiness.get("jobs_queued", 0), True, "Tailor + cover letter"),
-        ("export", "Export", 1 if total else 0, True, "Excel export"),
     ]
     stages: list[dict[str, Any]] = []
     for stage_id, label, count, runnable, hint in stage_defs:
@@ -150,8 +148,6 @@ def pipeline_stages(readiness: dict[str, Any]) -> list[dict[str, Any]]:
             complete = matched > 0
         elif stage_id == "generate":
             complete = generated > 0
-        elif stage_id == "export":
-            complete = False
         elif stage_id == "apply":
             complete = readiness.get("jobs_applied", 0) > 0
         stages.append(

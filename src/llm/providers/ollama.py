@@ -29,12 +29,25 @@ def _prefix_for(model: str, table: dict[str, str]) -> str:
     return ""
 
 
+DEFAULT_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
+
+
 class OllamaProvider:
     name = "ollama"
 
-    def __init__(self, host: str = "http://localhost:11434"):
+    def __init__(self, host: str = "http://localhost:11434", *, think: bool = False):
         self.host = host.rstrip("/")
+        self.think = think
         os.environ["OLLAMA_HOST"] = self.host
+
+    def ensure_model(self, model: str) -> None:
+        """Pull ``model`` when it isn't installed locally yet."""
+        import ollama
+
+        installed = self.list_models()
+        if any(m == model or m.startswith(f"{model}:") or model.startswith(f"{m}:") for m in installed):
+            return
+        ollama.pull(model)
 
     def chat(
         self,
@@ -46,15 +59,16 @@ class OllamaProvider:
     ) -> str:
         import ollama
 
-        kwargs: dict[str, Any] = {"model": model, "messages": messages}
+        kwargs: dict[str, Any] = {"model": model, "messages": messages, "think": self.think}
         if format_schema:
             kwargs["format"] = (
                 format_schema.model_json_schema()
                 if hasattr(format_schema, "model_json_schema")
                 else format_schema
             )
-        if options:
-            kwargs["options"] = options
+        # Ollama loads models with a 4096-token window by default; a long prompt
+        # then leaves no room for the reply, which is cut off mid-JSON.
+        kwargs["options"] = {"num_ctx": DEFAULT_NUM_CTX, **(options or {})}
         response = ollama.chat(**kwargs)
         return response["message"]["content"]
 

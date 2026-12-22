@@ -95,11 +95,6 @@ def get_sources() -> list[dict[str, Any]]:
         return _sources_cache[key]
 
     static = [s for s in list_sources(key) if s.get("enabled", True)]
-    cfg = get_config()
-    if cfg.get("ever_jobs_enabled"):
-        for s in static:
-            if s.get("adapter") == "ever_jobs":
-                s["enabled"] = True
     result = merge_discovered_sources(static)
     _sources_cache[key] = result
     return result

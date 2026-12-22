@@ -8,6 +8,8 @@ from typing import Any
 import requests
 from pydantic import BaseModel
 
+from src.llm.providers.retry import post_with_retry
+
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -18,7 +20,11 @@ class GeminiProvider:
         self.api_key = api_key
 
     def _url(self, model: str, action: str = "generateContent") -> str:
-        return f"{GEMINI_BASE}/{model}:{action}?key={self.api_key}"
+        return f"{GEMINI_BASE}/{model}:{action}"
+
+    def _headers(self) -> dict[str, str]:
+        # Header, not ?key=: query strings end up in HTTP error messages and logs.
+        return {"x-goog-api-key": self.api_key}
 
     def chat(
         self,
@@ -50,7 +56,7 @@ class GeminiProvider:
         if gen_config:
             body["generationConfig"] = gen_config
 
-        resp = requests.post(self._url(model), json=body, timeout=120)
+        resp = post_with_retry(self._url(model), headers=self._headers(), json=body)
         resp.raise_for_status()
         data = resp.json()
         parts = data["candidates"][0]["content"]["parts"]
@@ -75,7 +81,9 @@ class GeminiProvider:
                 for text in texts
             ]
         }
-        resp = requests.post(self._url(model, "batchEmbedContents"), json=requests_body, timeout=120)
+        resp = requests.post(
+            self._url(model, "batchEmbedContents"), headers=self._headers(), json=requests_body, timeout=120
+        )
         resp.raise_for_status()
         data = resp.json()
         return [[float(x) for x in e.get("values", [])] for e in data.get("embeddings", [])]
@@ -92,6 +100,7 @@ class GeminiProvider:
             start = time.perf_counter()
             resp = requests.post(
                 self._url(model),
+                headers=self._headers(),
                 json={"contents": [{"role": "user", "parts": [{"text": "Reply with exactly: ok"}]}]},
                 timeout=60,
             )

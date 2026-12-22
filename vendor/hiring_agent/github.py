@@ -14,6 +14,10 @@ from prompt import DEFAULT_MODEL, MODEL_PARAMETERS
 from llm_utils import initialize_llm_provider, extract_json_from_response
 from config import DEVELOPMENT_MODE
 
+# How many repos the project selector keeps. The evaluator can only judge what it
+# sees, so a low cap hides a candidate's real work behind older side projects.
+MAX_SELECTED_PROJECTS = 12
+
 
 def _create_cache_filename(api_url: str, params: dict = None) -> str:
     url_parts = api_url.replace("https://api.github.com/", "").replace("/", "_")
@@ -339,11 +343,13 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
 
         template_manager = TemplateManager()
         prompt = template_manager.render_template(
-            "github_project_selection", projects_data=projects_json
+            "github_project_selection",
+            projects_data=projects_json,
+            max_projects=MAX_SELECTED_PROJECTS,
         )
 
         print(
-            f"🤖 Using LLM to select top 5 projects from {len(projects)} repositories..."
+            f"🤖 Using LLM to select top {MAX_SELECTED_PROJECTS} projects from {len(projects)} repositories..."
         )
 
         # Initialize the LLM provider
@@ -360,7 +366,7 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an expert technical recruiter analyzing GitHub repositories to identify the most impressive projects. CRITICAL: You must select exactly 7 UNIQUE projects - no duplicates allowed. Each project must be different from the others.",
+                    "content": f"You are an expert technical recruiter analyzing GitHub repositories to identify the most impressive projects. CRITICAL: You must select exactly {MAX_SELECTED_PROJECTS} UNIQUE projects - no duplicates allowed. Each project must be different from the others.",
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -387,13 +393,13 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
                     unique_projects.append(project)
                     seen_names.add(project_name)
 
-            if len(unique_projects) < 7:
+            if len(unique_projects) < MAX_SELECTED_PROJECTS:
                 print(
                     f"⚠️ LLM selected {len(selected_projects)} projects but {len(unique_projects)} are unique"
                 )
 
                 for project in projects_data:
-                    if len(unique_projects) >= 7:
+                    if len(unique_projects) >= MAX_SELECTED_PROJECTS:
                         break
                     project_name = project.get("name", "")
                     if project_name and project_name not in seen_names:
@@ -412,15 +418,15 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
             print(f"ERROR: Error parsing LLM response: {e}")
             print(f"ERROR: Raw response: {response_text}")
 
-            print("🔄 Falling back to first 7 projects")
-            return projects_data[:7]
+            print(f"🔄 Falling back to first {MAX_SELECTED_PROJECTS} projects")
+            return projects_data[:MAX_SELECTED_PROJECTS]
 
     except Exception as e:
         print(f"Error using LLM for project selection: {e}")
-        print("🔄 Falling back to first 7 projects")
+        print(f"🔄 Falling back to first {MAX_SELECTED_PROJECTS} projects")
 
         projects_data = []
-        for project in projects[:7]:
+        for project in projects[:MAX_SELECTED_PROJECTS]:
             project_data = {
                 "name": project.get("name"),
                 "description": project.get("description"),

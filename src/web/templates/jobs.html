@@ -2,9 +2,14 @@
 {% from "partials/ui_macros.html" import status_badge %}
 {% block title %}Jobs — Job Crawler{% endblock %}
 {% block content %}
+{% macro sort_th(key, label) %}
+{% set next_dir = "asc" if (sort == key and dir == "desc") else "desc" %}
+<th class="px-4 py-3"><a href="/jobs?sort={{ key }}&dir={{ next_dir }}{% if filter_status %}&status={{ filter_status | urlencode }}{% endif %}{% if filter_min_score %}&min_score={{ filter_min_score | urlencode }}{% endif %}" class="hover:text-brand">{{ label }}{% if sort == key %} {{ "▲" if dir == "asc" else "▼" }}{% endif %}</a></th>
+{% endmacro %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
   <h2 class="text-2xl font-bold text-stone-900 dark:text-stone-100">Jobs</h2>
   <div class="flex flex-wrap gap-2 items-center">
+    <a href="/export/jobs.xlsx" download class="px-3 py-2 rounded-lg text-sm font-medium border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800">Download Excel</a>
     {% if matchable_new > 0 %}
     <form hx-post="/jobs/score" hx-target="#jobs-score-status" hx-swap="innerHTML" class="inline">
       <button type="submit" class="px-3 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:opacity-90 {% if pipeline_busy %}opacity-50{% endif %}" {% if pipeline_busy %}disabled{% endif %}>
@@ -14,10 +19,21 @@
     {% endif %}
     <form method="get" class="flex flex-wrap gap-2 items-center text-sm">
     <select name="status" class="border border-stone-200 dark:border-stone-700 rounded-lg px-2 py-1 bg-white dark:bg-stone-800">
-      <option value="">All statuses</option>
+      <option value="">Active jobs</option>
+      <option value="archived" {% if filter_status == 'archived' %}selected{% endif %}>Archived (rejected, skipped, stale)</option>
+      <option value="all" {% if filter_status == 'all' %}selected{% endif %}>Everything</option>
       {% for s in ['new','scored','queued','approved','needs_verification','applied','skipped','failed','stale'] %}
       <option value="{{ s }}" {% if filter_status == s %}selected{% endif %}>{{ s }}</option>
       {% endfor %}
+    </select>
+    <select name="sort" aria-label="Sort by" class="border border-stone-200 dark:border-stone-700 rounded-lg px-2 py-1 bg-white dark:bg-stone-800">
+      {% for key, label in [('score','Sort: Score'),('first_seen','Sort: Crawled date'),('vector','Sort: Vector'),('title','Sort: Title'),('company','Sort: Company'),('location','Sort: Location'),('status','Sort: Status')] %}
+      <option value="{{ key }}" {% if sort == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="dir" aria-label="Sort direction" class="border border-stone-200 dark:border-stone-700 rounded-lg px-2 py-1 bg-white dark:bg-stone-800">
+      <option value="desc" {% if dir == 'desc' %}selected{% endif %}>Newest / highest first</option>
+      <option value="asc" {% if dir == 'asc' %}selected{% endif %}>Oldest / lowest first</option>
     </select>
     <input type="number" name="min_score" placeholder="Min score" value="{{ filter_min_score }}" class="w-24 border border-stone-200 dark:border-stone-700 rounded-lg px-2 py-1 bg-white dark:bg-stone-800">
     <button type="submit" class="px-3 py-1 bg-brand text-white rounded-lg">Filter</button>
@@ -31,6 +47,13 @@
   </div>
 </div>
 
+{% if not filter_status and archived_count %}
+<p class="mb-3 text-sm text-stone-500 dark:text-stone-400">
+  {{ archived_count }} rejected, skipped or stale jobs are hidden.
+  <a href="/jobs?status=archived" class="underline text-brand">Show archived</a>
+</p>
+{% endif %}
+
 {% if request.query_params.get('cleared') %}
 <div class="bg-green-50 dark:bg-green-950/30 border border-green-100 dark:border-green-900 rounded-xl p-4 mb-4 text-sm text-green-800 dark:text-green-300">
   Cleared {{ request.query_params.get('cleared') }} jobs from your queue.
@@ -39,7 +62,7 @@
 
 {% if matchable_new > 0 %}
 <div id="jobs-score-status" class="bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900 rounded-xl p-4 mb-4 text-sm text-blue-900 dark:text-blue-200"
-  {% if request.query_params.get('scoring') %}hx-get="/partials/pipeline-status" hx-trigger="load, every 3s" hx-swap="innerHTML"{% endif %}>
+  {% if request.query_params.get('scoring') %}hx-get="/partials/pipeline-status" hx-trigger="load" hx-swap="innerHTML"{% endif %}>
   <p>
     <span class="font-medium">{{ matchable_new }}</span> new jobs are ready for LLM scoring
     (batch size: {{ match_limit }}).
@@ -56,31 +79,75 @@
 </div>
 {% endif %}
 
+{% macro pager() %}
+{% if pages > 1 %}
+{% set btn = "px-3 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-sm" %}
+{% set off = btn ~ " opacity-40 pointer-events-none" %}
+{% set first = (page - 1) * page_size + 1 %}
+<nav class="flex flex-wrap items-center justify-between gap-2 my-3 text-sm text-stone-500 dark:text-stone-400" aria-label="Pagination">
+  <span>{{ first }}–{{ [page * page_size, total] | min }} of {{ total }}</span>
+  <div class="flex flex-wrap items-center gap-1">
+    <a href="/jobs?{{ page_query }}&page=1" class="{{ btn if page > 1 else off }}">« First</a>
+    <a href="/jobs?{{ page_query }}&page={{ page - 1 }}" class="{{ btn if page > 1 else off }}">‹ Prev</a>
+    {% for n in range([1, page - 2] | max, [pages, page + 2] | min + 1) %}
+    <a href="/jobs?{{ page_query }}&page={{ n }}" {% if n == page %}aria-current="page"{% endif %}
+       class="{{ btn }} {% if n == page %}bg-brand text-white border-brand{% endif %}">{{ n }}</a>
+    {% endfor %}
+    <a href="/jobs?{{ page_query }}&page={{ page + 1 }}" class="{{ btn if page < pages else off }}">Next ›</a>
+    <a href="/jobs?{{ page_query }}&page={{ pages }}" class="{{ btn if page < pages else off }}">Last »</a>
+  </div>
+</nav>
+{% endif %}
+{% endmacro %}
+
 {% if jobs %}
+{{ pager() }}
 <div class="bg-white dark:bg-stone-900 rounded-xl border border-stone-100 dark:border-stone-800 overflow-hidden">
   <table class="w-full text-sm">
     <thead class="bg-stone-50 dark:bg-stone-800/50 text-left text-xs text-stone-500 uppercase">
       <tr>
-        <th class="px-4 py-3">Title</th>
-        <th class="px-4 py-3">Company</th>
-        <th class="px-4 py-3">Score</th>
-        <th class="px-4 py-3">Vector</th>
-        <th class="px-4 py-3">Status</th>
+        {{ sort_th("title", "Title") }}
+        {{ sort_th("company", "Company") }}
+        {{ sort_th("location", "Location") }}
+        {{ sort_th("score", "Score") }}
+        {{ sort_th("vector", "Vector") }}
+        <th class="px-4 py-3">Models</th>
+        {{ sort_th("status", "Status") }}
+        {{ sort_th("first_seen", "Crawled") }}
       </tr>
     </thead>
     <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
       {% for j in jobs %}
       <tr class="hover:bg-stone-50 dark:hover:bg-stone-800/30">
-        <td class="px-4 py-3"><a href="/job/{{ j.id }}" class="text-brand hover:underline font-medium">{{ j.title or 'Untitled' }}</a></td>
+        <td class="px-4 py-3">
+          <a href="/job/{{ j.id }}" class="text-brand hover:underline font-medium">{{ j.title or 'Untitled' }}</a>
+          {% if j.possible_duplicates %}
+          <span title="{{ j.possible_duplicates }} other listing(s) share the same title, company, and location — may be the same posting or a separate open req. Not merged automatically; review individually."
+                class="ml-1 inline-block px-1.5 py-0.5 rounded text-xs bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-400 border border-amber-100 dark:border-amber-900">
+            +{{ j.possible_duplicates }} similar
+          </span>
+          {% endif %}
+        </td>
         <td class="px-4 py-3 text-stone-600 dark:text-stone-400">{{ j.company or '—' }}</td>
+        <td class="px-4 py-3 text-stone-600 dark:text-stone-400 max-w-[14rem] truncate" title="{{ j.location or '' }}">{{ j.location or '—' }}</td>
         <td class="px-4 py-3">{{ j.match_score|int if j.match_score is not none else '—' }}</td>
         <td class="px-4 py-3">{% if j.vector_score is not none %}{{ '%.2f'|format(j.vector_score) }}{% else %}—{% endif %}</td>
+        <td class="px-4 py-3">
+          {% for r in model_runs.get(j.id, []) %}
+          <span title="{{ r.batch_id }} · {{ r.recommendation or r.error or '' }}"
+                class="inline-block mr-1 mb-1 px-1.5 py-0.5 rounded text-xs border {{ 'border-red-200 text-red-700' if r.error else 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300' }}">
+            {{ r.model.split('/')[-1] }}: {{ r.score|int if r.score is not none else 'err' }}
+          </span>
+          {% else %}—{% endfor %}
+        </td>
         <td class="px-4 py-3">{{ status_badge(j.status) }}</td>
+        <td class="px-4 py-3 text-stone-500 dark:text-stone-400">{{ (j.first_seen or "")[:10] or "—" }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
+{{ pager() }}
 {% else %}
 <div class="bg-white dark:bg-stone-900 rounded-xl p-8 text-center border border-stone-100 dark:border-stone-800">
   <p class="text-stone-500 dark:text-stone-400">No jobs yet. Run the pipeline from the <a href="/pipeline" class="text-brand hover:underline">Pipeline</a> page.</p>

@@ -47,7 +47,7 @@ class RssAdapter(BaseAdapter):
                     title=title,
                     company=company,
                     url=link,
-                    date_posted=entry.get("published", entry.get("updated", "")),
+                    date_posted=entry.get("published", ""),
                     description=clean(str(desc)),
                     tags=self.config.get("tags", ""),
                 )

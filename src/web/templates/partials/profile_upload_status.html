@@ -1,8 +1,7 @@
 {% set status = status if status is defined else "uploading" %}
 <div id="profile-upload-status"
   {% if status == "uploading" %}
-  hx-get="/partials/profile-upload-status"
-  hx-trigger="load, every 2s"
+  hx-ext="sse" sse-connect="/stream/profile-upload-status" sse-swap="update"
   hx-swap="outerHTML"
   {% endif %}
   class="rounded-xl p-4 mb-4 text-sm

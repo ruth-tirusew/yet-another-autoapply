@@ -1,0 +1,8 @@
+{
+  "primary_groups": ["stack", "roles"],
+  "include": {
+    "stack": ["python", "golang", "springboot", "django", "fastapi"],
+    "roles": ["full stack", "fullstack", "full-stack", "backend", "platform engineer", "software engineer"]
+  },
+  "exclude": ["unpaid", "volunteer", "intern only"]
+}

@@ -9,7 +9,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 from pydantic import BaseModel
 
-from src.llm.factory import get_provider
+from src.llm.factory import get_pinned_model, get_provider
 from src.settings import PROMPTS_DIR, get_config
 
 _env = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)), autoescape=False)
@@ -72,7 +72,8 @@ def chat(
     cfg = get_config()
     if temperature is not None:
         options = {**(options or {}), "temperature": float(temperature)}
-    model = model or cfg["default_model"]
+    pin = get_pinned_model()
+    model = pin[1] if pin else (model or cfg["default_model"])
     messages: list[dict[str, str]] = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -105,12 +106,14 @@ def chat_json(
         return extract_json(content)
     except (ValueError, json.JSONDecodeError):
         retry_system = (system + "\nReturn ONLY a single valid JSON object. No markdown, no prose.").strip()
+        # A reply cut off at the token cap is the usual cause, so retry with more room.
+        retry_options = {**json_options, "num_predict": min(num_predict * 2, 16384)}
         content = chat(
             prompt + "\n\nRespond with raw JSON only.",
             system=retry_system,
             model=model,
             schema=schema,
-            options=json_options,
+            options=retry_options,
         )
         try:
             return extract_json(content)

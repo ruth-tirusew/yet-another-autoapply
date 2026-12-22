@@ -6,7 +6,34 @@ import time
 
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, is_worldwide, normalize_job
-from src.crawler.http import clean, get
+from src.crawler.http import FULL_DESCRIPTION_CHARS, clean, get
+
+
+def _location(item: dict) -> tuple[str, bool]:
+    """Where the role is, with remote-ness kept separate from the place.
+
+    ``isRemote``/``workplaceType`` say how the role is worked, not who may
+    apply: a remote role in Bangalore is still tied to India. Remote with no
+    place (or a worldwide one) stays "Remote"; remote with a place becomes
+    "Remote - <place>" and is reported as restricted. Returns
+    ``(location, open_to_anyone)``; the place is judged on its own because the
+    parser reads a "Remote - " prefix as worldwide when it cannot resolve the
+    place that follows.
+    """
+    parts = [item.get("location") or ""]
+    for extra in item.get("secondaryLocations") or []:
+        parts.append(extra.get("location", "") if isinstance(extra, dict) else str(extra))
+    place = ", ".join(dict.fromkeys(p.strip() for p in parts if p and p.strip()))
+    country = ((item.get("address") or {}).get("postalAddress") or {}).get("addressCountry") or ""
+    if country and country.lower() not in place.lower():
+        place = f"{place}, {country}" if place else country
+    remote = bool(item.get("isRemote")) or str(item.get("workplaceType") or "").lower() == "remote"
+    if not remote:
+        loc = place or "Remote"
+        return loc, is_worldwide(loc)
+    if not place or is_worldwide(place):
+        return "Remote", True
+    return f"Remote - {place}", False
 
 
 class AshbyAdapter(BaseAdapter):
@@ -15,6 +42,10 @@ class AshbyAdapter(BaseAdapter):
         if not companies:
             return []
 
+        self.company_status: dict[str, bool] = {}
+        # See GreenhouseAdapter.company_urls for why this tracks the full,
+        # pre-filter listing rather than just the jobs kept for matching.
+        self.company_urls: dict[str, set[str]] = {}
         jobs: list[dict] = []
         multi = len(companies) > 1
         for slug, display in companies:
@@ -47,31 +78,37 @@ class AshbyAdapter(BaseAdapter):
             if r.status_code != 200:
                 if not quiet:
                     print(f"  Ashby ({display}): 0")
+                self.company_status[slug] = False
                 return []
             for item in r.json().get("jobs", []):
                 title = item.get("title", "")
+                url = item.get("jobUrl") or item.get("applyUrl", "")
+                if url:
+                    self.company_urls.setdefault(slug, set()).add(url)
                 if not is_relevant(title):
                     continue
-                loc = item.get("location", "") or "Remote"
-                if item.get("isRemote") and not is_worldwide(loc):
-                    loc = "Remote"
-                elif not is_worldwide(loc):
+                loc, open_to_anyone = _location(item)
+                if not open_to_anyone:
                     continue
                 job = normalize_job(
                     source=f"Ashby ({display})",
                     title=title,
                     company=display,
-                    url=item.get("jobUrl") or item.get("applyUrl", ""),
+                    url=url,
                     location=loc,
                     date_posted=item.get("publishedAt", ""),
-                    description=clean(item.get("descriptionPlain", "") or item.get("description", "")),
+                    description=clean(item.get("descriptionPlain", "") or item.get("description", ""), FULL_DESCRIPTION_CHARS),
                     source_id=str(item.get("id", "")),
+                    source_tier="native",
+                    company_slug=slug,
                 )
                 if job:
                     jobs.append(job)
             time.sleep(0.5)
+            self.company_status[slug] = True
         except Exception as e:
             print(f"  [Ashby/{slug}] {e}")
+            self.company_status[slug] = False
 
         if not quiet:
             print(f"  Ashby ({display}): {len(jobs)}")

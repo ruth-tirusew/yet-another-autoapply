@@ -3,27 +3,17 @@
 {% block title %}Job {{ job.id }} — Job Crawler{% endblock %}
 {% block content %}
 {% if scoring %}
-<div id="job-score-status"
-  hx-get="/partials/job/{{ job.id }}/score-status"
-  hx-trigger="load, every 2s"
-  hx-swap="outerHTML">
   {% with job_id=job.id, running=true, error=None %}
   {% include "partials/job_score_status.html" %}
   {% endwith %}
-</div>
 {% else %}
 <div id="job-score-status"></div>
 {% endif %}
 
 {% if generating %}
-<div id="job-generate-status"
-  hx-get="/partials/job/{{ job.id }}/generate-status"
-  hx-trigger="load, every 3s"
-  hx-swap="outerHTML">
   {% with job_id=job.id, running=true, error=None, skipped=None, stage='starting' %}
   {% include "partials/job_generate_status.html" %}
   {% endwith %}
-</div>
 {% elif approve_error %}
 <div id="job-generate-status">
   {% with job_id=job.id, running=false, error=approve_error, skipped=None, stage=None %}
@@ -42,6 +32,10 @@
   <div class="lg:col-span-2 bg-white dark:bg-stone-900 rounded-xl p-4 shadow-sm border border-stone-100 dark:border-stone-800">
     <h2 class="text-xl font-bold text-stone-900 dark:text-stone-100">{{ job.title or 'Untitled' }}</h2>
     <p class="text-stone-600 dark:text-stone-400 mt-1">{{ job.company or '' }}{% if job.location %} · {{ job.location }}{% endif %}</p>
+    {% set posted = parse_posted_date(job.date_posted) %}
+    <p class="text-xs text-stone-500 dark:text-stone-400 mt-1">
+      {% if posted %}Posted {{ posted.strftime('%b %-d, %Y') }}{% else %}Posting date not published by the site{% endif %}
+    </p>
     <div class="flex flex-wrap gap-2 mt-2">
       {{ status_badge(job.status) }}
       {% if ats_badge %}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">{{ ats_badge }}</span>{% endif %}
@@ -120,6 +114,27 @@
     </form>
     {% endif %}
   </div>
+</div>
+{% endif %}
+
+{% if model_runs %}
+<div class="bg-white dark:bg-stone-900 rounded-xl p-4 shadow-sm border border-stone-100 dark:border-stone-800 mb-4">
+  <h3 class="font-semibold text-stone-900 dark:text-stone-100 mb-3">Model comparison</h3>
+  <table class="w-full text-sm">
+    <thead class="text-left text-xs text-stone-500 uppercase">
+      <tr><th class="py-1 pr-3">Model</th><th class="py-1 pr-3">Score</th><th class="py-1 pr-3">Verdict</th><th class="py-1">Summary</th></tr>
+    </thead>
+    <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
+      {% for r in model_runs %}
+      <tr>
+        <td class="py-1.5 pr-3 whitespace-nowrap">{{ r.provider }}/{{ r.model }}<div class="text-xs text-stone-400">{{ r.batch_id }}</div></td>
+        <td class="py-1.5 pr-3">{{ r.score|int if r.score is not none else '—' }}</td>
+        <td class="py-1.5 pr-3">{{ r.recommendation or '—' }}</td>
+        <td class="py-1.5 text-stone-600 dark:text-stone-400">{{ r.error or r.summary or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </div>
 {% endif %}
 

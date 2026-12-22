@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -13,10 +14,15 @@ from src.apply.dispatcher import ADAPTERS, apply_to_job, complete_verification, 
 from src.config import get_config
 from src.settings import applications_dir
 from src.db import (
+    ARCHIVED_JOB_STATUSES,
     clear_user_jobs,
+    count_jobs,
+    count_jobs_by_status,
     get_application,
     get_application_events,
     get_job,
+    get_jobs,
+    list_match_runs,
     log_application_event,
     save_application,
     set_application_template,
@@ -34,7 +40,8 @@ from src.web.services.job_generator import (
     start_job_generate,
 )
 from src.web.services.job_scorer import get_job_score_state, is_job_scoring, start_job_score
-from src.web.services.pipeline_runner import is_busy, start_run
+from src.web.services.pipeline_runner import is_busy, run_state_dict, start_run
+from src.web.services.sse import status_stream
 from src.web.services.ui_helpers import parse_apply_result
 
 router = APIRouter()
@@ -54,14 +61,27 @@ def score_jobs_batch(
             return HTMLResponse(f'<p class="text-red-600 text-sm">{e}</p>', status_code=409)
         return RedirectResponse(f"/jobs?score_error={e}", status_code=303)
     if request.headers.get("HX-Request"):
-        from src.web.services.pipeline_runner import run_state_dict
-
-        return render(
-            request,
-            "partials/score_batch_status.html",
-            {"state": run_state_dict(user["id"]), "redirect": "/jobs"},
-        )
+        return _score_batch_partial(request, user)
     return RedirectResponse("/jobs?scoring=1", status_code=303)
+
+
+def _score_batch_partial(request: Request, user: dict):
+    return render(
+        request,
+        "partials/score_batch_status.html",
+        {"state": run_state_dict(user["id"]), "redirect": "/jobs"},
+    )
+
+
+@router.get("/stream/score-batch-status")
+def score_batch_status_stream(request: Request, user: dict = Depends(require_user)):
+    # Its own stream: the pipeline-status one renders the full run log, which
+    # would replace this compact box on the first update.
+    return status_stream(
+        request,
+        is_running=lambda: run_state_dict(user["id"])["running"],
+        render_state=lambda: _score_batch_partial(request, user),
+    )
 
 
 @router.get("/partials/job/{job_id}/generate-status")
@@ -123,6 +143,23 @@ def job_score_status_partial(request: Request, job_id: int, user: dict = Depends
     )
 
 
+@router.get("/stream/job/{job_id}/generate-status")
+def job_generate_status_stream(request: Request, job_id: int, user: dict = Depends(require_user)):
+    return status_stream(
+        request,
+        is_running=lambda: is_job_generating(job_id),
+        render_state=lambda: job_generate_status_partial(request, job_id, user),
+    )
+
+
+@router.get("/stream/job/{job_id}/score-status")
+def job_score_status_stream(request: Request, job_id: int, user: dict = Depends(require_user)):
+    return status_stream(
+        request,
+        is_running=lambda: is_job_scoring(job_id),
+        render_state=lambda: job_score_status_partial(request, job_id, user),
+    )
+
 @router.post("/jobs/clear")
 def clear_jobs(user: dict = Depends(require_user)):
     result = clear_user_jobs(user["id"])
@@ -132,22 +169,66 @@ def clear_jobs(user: dict = Depends(require_user)):
     )
 
 
+# Whitelist of sortable columns; the value is interpolated into SQL, never user input.
+JOBS_PAGE_SIZE = 50
+
+JOB_SORTS = {
+    "score": "COALESCE(uj.match_score, -1)",
+    "vector": "COALESCE(uj.vector_score, -1)",
+    "title": "LOWER(COALESCE(cj.title, ''))",
+    "company": "LOWER(COALESCE(cj.company, ''))",
+    "location": "LOWER(COALESCE(cj.location, ''))",
+    "status": "uj.status",
+    "first_seen": "cj.first_seen",
+}
+
+# Status-filter values that mean a group of statuses, not one: the default
+# view hides archived jobs, "archived" shows only those, "all" shows both.
+VIEW_ARCHIVED = "archived"
+VIEW_ALL = "all"
+
+
 @router.get("/jobs")
-def jobs_list(request: Request, status: str = "", min_score: str = ""):
+def jobs_list(
+    request: Request,
+    status: str = "",
+    min_score: str = "",
+    sort: str = "score",
+    dir: str = "desc",
+    page: int = 1,
+):
     from src.config import get_config
-    from src.db import count_jobs_by_status, get_jobs
     from src.matcher import count_matchable_new_jobs
     from src.web.services.pipeline_runner import is_busy
 
-    jobs = get_jobs(limit=500)
-    if status:
-        jobs = [j for j in jobs if j.get("status") == status]
-    if min_score:
-        try:
-            ms = float(min_score)
-            jobs = [j for j in jobs if (j.get("match_score") or 0) >= ms]
-        except ValueError:
-            pass
+    sort = sort if sort in JOB_SORTS else "score"
+    direction = "ASC" if dir == "asc" else "DESC"
+    try:
+        score_floor = float(min_score) if min_score else None
+    except ValueError:
+        score_floor = None
+    if status == VIEW_ARCHIVED:
+        job_filter = {"status": list(ARCHIVED_JOB_STATUSES)}
+    elif status == VIEW_ALL:
+        job_filter = {}
+    elif status:
+        job_filter = {"status": status}
+    else:
+        job_filter = {"exclude_statuses": ARCHIVED_JOB_STATUSES}
+    total = count_jobs(min_score=score_floor, **job_filter)
+    pages = max(1, -(-total // JOBS_PAGE_SIZE))
+    page = min(max(page, 1), pages)
+    jobs = get_jobs(
+        **job_filter,
+        limit=JOBS_PAGE_SIZE,
+        offset=(page - 1) * JOBS_PAGE_SIZE,
+        order_by=f"{JOB_SORTS[sort]} {direction}, cj.last_seen DESC",
+        min_score=score_floor,
+    )
+    page_query = urlencode(
+        {k: v for k, v in {"status": status, "min_score": min_score, "sort": sort, "dir": direction.lower()}.items() if v}
+    )
+    model_runs = list_match_runs([j["id"] for j in jobs])
     cfg = get_config()
     counts = count_jobs_by_status()
     matchable_new = count_matchable_new_jobs()
@@ -156,10 +237,19 @@ def jobs_list(request: Request, status: str = "", min_score: str = ""):
         "jobs.html",
         {
             "jobs": jobs,
+            "model_runs": model_runs,
+            "page": page,
+            "pages": pages,
+            "total": total,
+            "page_size": JOBS_PAGE_SIZE,
+            "page_query": page_query,
             "filter_status": status,
             "filter_min_score": min_score,
+            "sort": sort,
+            "dir": direction.lower(),
             "jobs_new": counts.get("new", 0),
             "jobs_scored": counts.get("scored", 0),
+            "archived_count": sum(counts.get(s, 0) for s in ARCHIVED_JOB_STATUSES),
             "matchable_new": matchable_new,
             "match_limit": cfg.get("pipeline", {}).get("match_limit", 10),
             "pipeline_busy": is_busy(),
@@ -343,6 +433,7 @@ def job_detail(request: Request, job_id: int):
         cv_template = resolve_template_for_job(job_id)
 
     events = get_application_events(job_id)
+    model_runs = list_match_runs([job_id]).get(job_id, [])
     approve_error = None
     if request.query_params.get("approve_error") == "1":
         approve_error = next(
@@ -357,6 +448,7 @@ def job_detail(request: Request, job_id: int):
             "job": job,
             "app_rec": app_rec,
             "match": match,
+            "model_runs": model_runs,
             "cover_text": cover_text,
             "description": description,
             "can_score": can_score,

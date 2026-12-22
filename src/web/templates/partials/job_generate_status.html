@@ -1,7 +1,6 @@
 <div id="job-generate-status"
   {% if running %}
-  hx-get="/partials/job/{{ job_id }}/generate-status"
-  hx-trigger="every 3s"
+  hx-ext="sse" sse-connect="/stream/job/{{ job_id }}/generate-status" sse-swap="update"
   hx-swap="outerHTML"
   {% endif %}
   class="rounded-xl p-4 mb-4 text-sm

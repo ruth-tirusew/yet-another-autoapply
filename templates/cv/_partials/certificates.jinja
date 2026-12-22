@@ -1,0 +1,13 @@
+{% if resume.certificates %}
+<section class="section section-certificates">
+<h2>{{ section_title or 'Certifications' }}</h2>
+{% for c in resume.certificates %}
+<article class="entry entry-compact">
+<div class="entry-head">
+<h3>{{ c.name or '' }}{% if c.issuer %}, <span class="org">{{ c.issuer }}</span>{% endif %}</h3>
+{% if c.dates %}<span class="dates">{{ c.dates }}</span>{% endif %}
+</div>
+</article>
+{% endfor %}
+</section>
+{% endif %}

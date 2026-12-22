@@ -13,13 +13,15 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from src.catalog_db import get_catalog_url_hashes, lower_catalog_first_seen, touch_catalog_last_seen
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, normalize_job
 from src.crawler.http import get
-from src.db import get_existing_url_hashes, url_hash
-from src.tenant import resolve_user_id
+from src.crawler.posted_date import normalize_posted_date
+from src.db import url_hash
+from src.posting_age import catalog_seen_after
 
-DEFAULT_BASE_URL = "https://feashliaa.github.io/job-board-data/data/chunks"
+DEFAULT_BASE_URL = "https://raw.githubusercontent.com/Riley-Dorrington/job-board-data/main/data/chunks"
 
 
 def _format_company(slug: str) -> str:
@@ -53,8 +55,18 @@ class JobBoardAggregatorAdapter(BaseAdapter):
         max_jobs = int(self.config.get("max_jobs", 500))
         chunk_rotation = self.config.get("chunk_rotation", True)
         skip_existing = self.config.get("skip_existing", True)
-        existing_hashes = get_existing_url_hashes(resolve_user_id()) if skip_existing else set()
+        # Catalog-wide, not scoped to one user's synced queue: this is a
+        # "has the crawl already ingested this URL" check, independent of
+        # whether any particular user has it in their per-user job list yet.
+        existing_hashes = get_catalog_url_hashes() if skip_existing else set()
         skipped_existing = 0
+        skipped_stale = 0
+        stale_before = catalog_seen_after()
+        # skip_existing keeps an already-known URL out of `jobs`, so it
+        # never reaches upsert_job and its last_seen would otherwise freeze
+        # at whenever it was first crawled — see touch_catalog_last_seen.
+        still_listed_hashes: set[str] = set()
+        first_seen_by_hash: dict[str, str] = {}
 
         try:
             manifest = get(f"{base_url}/jobs_manifest.json", timeout=30).json()
@@ -94,10 +106,18 @@ class JobBoardAggregatorAdapter(BaseAdapter):
                 )
                 if not job:
                     continue
+                # Older than the posting-age limit: it would only be rejected
+                # after sync, and meanwhile it eats the max_jobs budget.
+                if stale_before and (job.get("first_seen") or "") and job["first_seen"] < stale_before:
+                    skipped_stale += 1
+                    continue
                 url = job["url"]
                 uh = url_hash(url)
                 if skip_existing and uh in existing_hashes:
                     skipped_existing += 1
+                    still_listed_hashes.add(uh)
+                    if job.get("first_seen"):
+                        first_seen_by_hash[uh] = job["first_seen"]
                     continue
                 if url in seen:
                     continue
@@ -108,7 +128,14 @@ class JobBoardAggregatorAdapter(BaseAdapter):
 
             time.sleep(0.5)
 
+        if still_listed_hashes:
+            touch_catalog_last_seen(list(still_listed_hashes))
+        if first_seen_by_hash:
+            lower_catalog_first_seen(first_seen_by_hash)
+
         suffix = f", {skipped_existing} already in DB" if skipped_existing else ""
+        if skipped_stale:
+            suffix += f", {skipped_stale} older than the posting-age limit"
         print(f"  {label}: {len(jobs)} new (from {len(selected)}/{len(chunks)} chunks{suffix})")
         return jobs
 
@@ -144,7 +171,7 @@ class JobBoardAggregatorAdapter(BaseAdapter):
         url = str(item.get("url") or "").strip()
         source_id = url.rsplit("/", 1)[-1] if url else ""
 
-        return normalize_job(
+        job = normalize_job(
             source=label,
             title=title,
             company=company,
@@ -152,7 +179,14 @@ class JobBoardAggregatorAdapter(BaseAdapter):
             location=location or "Remote",
             salary=salary_str,
             tags=tags,
-            date_posted=str(item.get("scraped_at") or ""),
+            # The aggregator only records when it scraped the job, never when
+            # the site posted it; enrichment fills the real date from the page.
+            date_posted="",
             description="",
             source_id=source_id,
         )
+        if job:
+            # Not a posting date: when the aggregator first listed the job.
+            # Used only as a lower bound on how long it has been open.
+            job["first_seen"] = normalize_posted_date(item.get("first_seen"))
+        return job

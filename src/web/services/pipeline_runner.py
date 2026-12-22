@@ -10,18 +10,18 @@ from typing import Any
 
 from src.config import get_config
 from src.cover_letter import CoverLetterSkipped, generate_cover_letter
-from src.crawler.export import export_excel
 from src.crawler.orchestrator import crawl_all
 from src.catalog_sync import sync_user_jobs
-from src.db import get_jobs_by_status, init_db, save_pipeline_run
+from src.db import count_jobs_by_status, get_jobs_by_status, init_db, save_pipeline_run
 from src.enrich import enrich_jobs
 from src.matcher import match_all
+from src.posting_age import reject_stale_postings
 from src.tailor import TailorSkipped, tailor_cv
 from src.tenant import resolve_user_id, set_tenant_user_id
 
-PLATFORM_STAGES = ["crawl", "enrich", "embed"]
-USER_STAGES = ["sync", "prefilter", "match", "generate", "export"]
-STAGES = PLATFORM_STAGES + USER_STAGES
+# Sync runs right after crawl so stale postings are rejected and fresh ones
+# are in the queue before enrich/embed choose what to work on.
+STAGES = ["crawl", "sync", "enrich", "embed", "prefilter", "match", "generate"]
 
 STAGE_DESCRIPTIONS = {
     "crawl": "Crawl platform job catalog from enabled sources",
@@ -31,7 +31,6 @@ STAGE_DESCRIPTIONS = {
     "prefilter": "Vector pre-filter before LLM matching",
     "match": "Score jobs against your profile (ATS)",
     "generate": "Tailor CVs and cover letters for queued jobs",
-    "export": "Write jobs_results.xlsx",
 }
 
 
@@ -85,20 +84,29 @@ def _stage_summary(user_id: int, stage: str, **kwargs: Any) -> None:
         run.summary[stage] = kwargs
 
 
+def _reject_aged(user_id: int) -> None:
+    aged = reject_stale_postings(user_id=user_id)
+    if aged["rejected"]:
+        _log(user_id, f"  Rejected {aged['rejected']} postings open longer than the age limit")
+
+
+def _count(user_id: int, status: str) -> int:
+    return count_jobs_by_status(user_id).get(status, 0)
+
+
 def _run_stage(stage: str, user_id: int) -> None:
     set_tenant_user_id(user_id)
     cfg = get_config()
     init_db()
     if stage == "crawl":
         _log(user_id, "Starting platform crawl…")
-        before = len(get_jobs_by_status("new", limit=10000, user_id=user_id))
         crawl_all(persist=True)
         _stage_summary(user_id, "crawl", message="Platform catalog updated")
         _log(user_id, "Crawl complete.")
     elif stage == "enrich":
         limit = cfg.get("pipeline", {}).get("enrich_limit", 200)
         _log(user_id, f"Fetching descriptions for up to {limit} catalog jobs…")
-        enriched = enrich_jobs(limit=limit)
+        enriched = enrich_jobs(limit=limit, log_fn=lambda msg: _log(user_id, msg))
         _stage_summary(user_id, "enrich", processed=enriched, message=f"Enriched {enriched}")
         _log(user_id, "Fetch descriptions complete.")
     elif stage == "embed":
@@ -112,9 +120,9 @@ def _run_stage(stage: str, user_id: int) -> None:
     elif stage == "sync":
         limit = cfg.get("pipeline", {}).get("sync_limit", 500)
         _log(user_id, f"Syncing up to {limit} catalog jobs…")
-        before = len(get_jobs_by_status("new", limit=10000, user_id=user_id))
+        before = _count(user_id, "new")
         synced = sync_user_jobs(user_id=user_id, limit=limit)
-        after = len(get_jobs_by_status("new", limit=10000, user_id=user_id))
+        after = _count(user_id, "new")
         _stage_summary(
             user_id,
             "sync",
@@ -122,6 +130,7 @@ def _run_stage(stage: str, user_id: int) -> None:
             message=f"Synced {synced} · {max(after - before, 0)} new in queue",
         )
         _log(user_id, "Sync complete.")
+        _reject_aged(user_id)
     elif stage == "prefilter":
         from src.prefilter import prefilter_all
 
@@ -139,8 +148,8 @@ def _run_stage(stage: str, user_id: int) -> None:
         limit = cfg.get("pipeline", {}).get("match_limit", 100)
         _log(user_id, f"Matching up to {limit} jobs…")
         result = match_all(limit=limit, user_id=user_id, log_fn=lambda msg: _log(user_id, msg))
-        queued = len(get_jobs_by_status("queued", limit=10000, user_id=user_id))
-        scored = len(get_jobs_by_status("scored", limit=10000, user_id=user_id))
+        queued = _count(user_id, "queued")
+        scored = _count(user_id, "scored")
         _stage_summary(
             user_id,
             "match",
@@ -158,6 +167,7 @@ def _run_stage(stage: str, user_id: int) -> None:
         from src.ats import parse_match_details, should_queue
 
         gen_limit = cfg.get("pipeline", {}).get("generate_limit", 50)
+        _reject_aged(user_id)
         pipeline = cfg.get("pipeline", {})
         threshold = cfg["match_threshold"]
         role_fit_min = int(pipeline.get("role_fit_min", 15))
@@ -196,11 +206,6 @@ def _run_stage(stage: str, user_id: int) -> None:
             message=f"Generated {generated} · skipped {skipped}",
         )
         _log(user_id, "Generate complete.")
-    elif stage == "export":
-        _log(user_id, "Exporting Excel…")
-        export_excel(user_id=user_id)
-        _stage_summary(user_id, "export", message="Excel exported")
-        _log(user_id, "Export complete.")
     else:
         raise ValueError(f"Unknown stage: {stage}")
 
@@ -243,7 +248,7 @@ def start_run(stages: list[str] | None = None, user_id: int | None = None) -> Pi
         if existing and existing.running:
             raise RuntimeError("Pipeline already running")
         requested = stages or STAGES
-        valid = [s for s in requested if s in STAGES]
+        valid = [s for s in STAGES if s in requested]
         if not valid:
             valid = STAGES
         run = PipelineRun(

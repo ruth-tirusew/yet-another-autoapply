@@ -105,6 +105,79 @@ class UploadCvWarningsTests(unittest.TestCase):
 
         self.assertEqual(result["warnings"], [])
 
+    def test_skip_flags_avoid_evaluation_and_generalize(self):
+        from src.profile import upload_cv
+
+        with mock.patch("src.profile.extract_resume_from_pdf", return_value=self.resume), mock.patch(
+            "src.profile.evaluate_profile"
+        ) as evaluate, mock.patch("src.coaching.generalize_profile.build_general_resume") as generalize:
+            result = upload_cv(str(self.pdf_path), user_id=self.uid, evaluate=False, generalize=False)
+
+        evaluate.assert_not_called()
+        generalize.assert_not_called()
+        self.assertEqual(result["warnings"], [])
+
+    def test_profile_is_saved_before_the_slow_evaluation_runs(self):
+        from src.db import get_profile
+        from src.profile import upload_cv
+
+        seen = {}
+
+        def evaluation_that_checks_the_db(resume, github):
+            seen["saved_name"] = ((get_profile(self.uid) or {}).get("resume_json") or {}).get("basics", {}).get("name")
+            raise KeyboardInterrupt  # simulates the user killing a long evaluation
+
+        with mock.patch("src.profile.extract_resume_from_pdf", return_value=self.resume), mock.patch(
+            "src.profile.evaluate_profile", side_effect=evaluation_that_checks_the_db
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                upload_cv(str(self.pdf_path), user_id=self.uid)
+
+        self.assertEqual(seen["saved_name"], "Test Candidate")
+        self.assertEqual(get_profile(self.uid)["resume_json"]["basics"]["name"], "Test Candidate")
+
+    def test_hung_github_fetch_times_out_and_keeps_stored_data(self):
+        import threading
+
+        from src import profile as profile_mod
+
+        release = threading.Event()
+        with mock.patch.object(profile_mod, "GITHUB_TIMEOUT_SECONDS", 0.2), mock.patch.object(
+            profile_mod, "fetch_github_for_resume", side_effect=lambda resume: release.wait(5)
+        ):
+            data, warning = profile_mod._fetch_github_bounded(self.resume, {"stored": True})
+        release.set()
+
+        self.assertEqual(data, {"stored": True})
+        self.assertIn("timed out", warning)
+
+    def test_docx_is_converted_to_pdf_before_extraction(self):
+        from src import profile as profile_mod
+
+        docx = self.tmp_path / "cv.docx"
+        docx.write_bytes(b"PK fake docx")
+
+        def fake_convert(src, out_dir):
+            out = out_dir / f"{src.stem}.pdf"
+            out.write_bytes(b"%PDF-1.4 converted")
+            return out
+
+        with mock.patch.object(profile_mod, "convert_to_pdf", side_effect=fake_convert) as convert, mock.patch(
+            "src.profile.extract_resume_from_pdf", return_value=self.resume
+        ) as extract, mock.patch("src.profile.evaluate_profile", return_value={"scores": {}}):
+            profile_mod.upload_cv(str(docx), user_id=self.uid)
+
+        convert.assert_called_once()
+        self.assertTrue(extract.call_args.args[0].endswith("source_cv.pdf"))
+
+    def test_convert_to_pdf_without_libreoffice_explains_itself(self):
+        from src import profile as profile_mod
+
+        with mock.patch("src.profile.shutil.which", return_value=None):
+            with self.assertRaises(RuntimeError) as ctx:
+                profile_mod.convert_to_pdf(self.tmp_path / "cv.docx", self.tmp_path)
+        self.assertIn("LibreOffice", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

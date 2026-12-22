@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from src.config_store import get_all_collections
-from src.keywords import INCLUDE_GROUPS, build_search_query
+from src.keywords import INCLUDE_GROUPS
 from src.llm.catalog import PROVIDER_MODELS
 from src.settings import get_config
 from src.tenant import get_tenant_user_id
@@ -97,7 +97,6 @@ def _panel_context(tab: str, request: Request | None = None) -> dict:
     elif tab == "cover_letter":
         ctx["cover_letter"] = raw.get("cover_letter", {})
     elif tab == "integrations":
-        ctx["ever_jobs"] = raw.get("ever_jobs", {})
         ctx["scheduler"] = raw.get("scheduler", {})
         ctx["source_discovery"] = raw.get("source_discovery", {})
     return ctx
@@ -128,6 +127,7 @@ async def save_models(request: Request):
             "ollama_host": form.get("ollama_host", ""),
             "default_model": form.get("default_model", ""),
             "quality_model": form.get("quality_model", ""),
+            "grading_model": form.get("grading_model", ""),
             "embedding_model": form.get("embedding_model", "mxbai-embed-large"),
             "api_key": form.get("api_key", ""),
         }
@@ -144,6 +144,7 @@ async def save_pipeline(request: Request):
             "role_fit_min": int(form.get("role_fit_min", 15)),
             "maybe_score_boost": int(form.get("maybe_score_boost", 10)),
             "stale_days": int(form.get("stale_days", 30)),
+            "max_posting_age_days": int(form.get("max_posting_age_days", 7)),
             "enrich_delay_seconds": float(form.get("enrich_delay_seconds", 1.0)),
             "crawl_delay_seconds": float(form.get("crawl_delay_seconds", 1.5)),
             "enrich_limit": int(form.get("enrich_limit", 25)),
@@ -279,40 +280,12 @@ async def save_cover_letter_settings(request: Request):
     return Response(headers={"HX-Trigger": "configSaved"})
 
 
-@router.get("/settings/preview/search-query")
-async def preview_search_query(request: Request):
-    mode = request.query_params.get("ever_jobs_search_mode", "auto")
-    manual = request.query_params.get("ever_jobs_search_term", "")
-    if mode == "manual":
-        query = manual.strip()
-    else:
-        raw = _raw_for_panel().get("ever_jobs", {})
-        groups = raw.get("search_groups") or ["stack", "roles", "frameworks"]
-        query = build_search_query(groups)
-    return render(
-        request,
-        "partials/search_query_preview.html",
-        {"preview_query": query, "preview_mode": mode},
-    )
-
-
 @router.post("/settings/save/integrations")
 async def save_integrations(request: Request):
     form = await request.form()
-    raw_ej = _raw_for_panel().get("ever_jobs", {})
     raw_sd = _raw_for_panel().get("source_discovery", {})
     save_integrations_config(
         {
-            "ever_jobs": {
-                "enabled": form.get("ever_jobs_enabled") == "true",
-                "api_url": form.get("ever_jobs_api_url", ""),
-                "search_mode": form.get("ever_jobs_search_mode", "auto"),
-                "search_term": form.get("ever_jobs_search_term", ""),
-                "search_groups": raw_ej.get("search_groups", ["stack", "roles", "frameworks"]),
-                "is_remote": True,
-                "results_wanted": int(form.get("ever_jobs_results_wanted", 30)),
-                "site_type": raw_ej.get("site_type", []),
-            },
             "scheduler": {
                 "enabled": form.get("scheduler_enabled") == "true",
                 "crawl_interval_hours": int(form.get("crawl_interval_hours", 8)),
@@ -325,6 +298,21 @@ async def save_integrations(request: Request):
         }
     )
     return Response(headers={"HX-Trigger": "configSaved"})
+
+
+@router.get("/settings/models-list")
+async def models_list_endpoint(provider: str = "ollama", ollama_host: str = ""):
+    """Models for the provider picked in the form (not necessarily the saved one)."""
+    if provider in PROVIDER_MODELS and provider != "ollama":
+        return JSONResponse({"models": list(PROVIDER_MODELS[provider])})
+    from src.llm.providers.ollama import OllamaProvider
+
+    host = ollama_host.strip() or get_config()["ollama_host"]
+    try:
+        models = OllamaProvider(host=host).list_models()
+    except Exception:
+        models = []
+    return JSONResponse({"models": models})
 
 
 @router.post("/settings/test-model")

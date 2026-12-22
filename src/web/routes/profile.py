@@ -10,6 +10,7 @@ from src.profile import evaluate_stored_profile
 from src.settings import user_profile_dir
 from src.tenant import resolve_user_id
 from src.web.deps import render
+from src.web.services.sse import status_stream
 from src.web.services.profile_uploader import (
     consume_profile_upload_result,
     is_profile_uploading,
@@ -81,3 +82,13 @@ def profile_upload_status_partial(request: Request):
             {"status": "warnings", "error": None, "warnings": result["warnings"]},
         )
     return Response(status_code=200, headers={"HX-Refresh": "true"})
+
+
+@router.get("/stream/profile-upload-status")
+def profile_upload_status_stream(request: Request):
+    uid = resolve_user_id()
+    return status_stream(
+        request,
+        is_running=lambda: is_profile_uploading(uid),
+        render_state=lambda: profile_upload_status_partial(request),
+    )

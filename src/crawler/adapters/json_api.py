@@ -87,10 +87,15 @@ class JsonApiAdapter(BaseAdapter):
         if filter_relevant and not is_relevant(title, tags_str, str(desc)):
             return None
         if not filter_relevant and label not in (
-            "Remotive", "Jobicy", "Arbeitnow", "Himalayas", "Golang Cafe",
+            "Remotive", "Jobicy", "Himalayas", "Golang Cafe",
         ):
             if not is_relevant(title, tags_str, str(desc)):
                 return None
+
+        # Sources that flag remote-ness per job (e.g. Arbeitnow, whose API
+        # ignores a remote=true query param) mark on-site roles explicitly.
+        if str(item.get("remote", "")).strip().lower() == "false":
+            return None
 
         loc = (
             item.get("location") or item.get("candidate_required_location")
@@ -104,10 +109,11 @@ class JsonApiAdapter(BaseAdapter):
             return None
 
         url = item.get("url") or item.get("absolute_url") or ""
-        if not url and item.get("slug"):
+        # Only a board's own slug can be turned into a link to that board. Any
+        # other source without a url (4DayWeek's paywalled "locked" items) has no
+        # real posting to link to, and a guessed link is a fake one.
+        if not url and item.get("slug") and label == "Himalayas":
             url = f"https://himalayas.app/jobs/{item['slug']}"
-        if not url and item.get("id"):
-            url = f"https://remoteok.com/l/{item['id']}"
 
         company = item.get("company_name") or item.get("companyName") or item.get("company") or ""
         if isinstance(company, dict):
@@ -123,7 +129,7 @@ class JsonApiAdapter(BaseAdapter):
             location=str(loc),
             salary=str(item.get("salary") or item.get("salaryRange") or item.get("annualSalaryMin") or ""),
             tags=tags_str,
-            date_posted=str(item.get("date") or item.get("publication_date") or item.get("pubDate") or item.get("createdAt") or item.get("created_at") or item.get("updated_at") or ""),
+            date_posted=str(item.get("date") or item.get("publication_date") or item.get("pubDate") or item.get("createdAt") or item.get("created_at") or ""),
             description=clean(str(desc)),
             source_id=uid,
         )

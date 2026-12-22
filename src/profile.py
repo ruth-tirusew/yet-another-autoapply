@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from src.db import get_profile, save_profile
+from src.db import count_jobs_by_status, get_profile, save_profile
 from src.hiring_agent_bridge import (
     HiringAgentError,
     evaluate_profile,
+    evaluation_total_score,
     extract_resume_from_pdf,
     fetch_github_for_resume,
 )
 from src.llm import chat_json
 from src.niche_terms import posting_mentions_user_niche
+from src.preflight import print_memory_warnings
 from src.settings import get_config, user_profile_dir
 from src.tenant import resolve_user_id
 
@@ -38,25 +44,96 @@ def extract_with_ollama(pdf_path: str, user_id: int | None = None) -> dict:
     return chat_json(user, system=system, model=cfg["quality_model"])
 
 
+CONVERTIBLE_SUFFIXES = frozenset({".docx", ".doc", ".odt", ".rtf"})
+CONVERT_TIMEOUT_SECONDS = 120
+GITHUB_TIMEOUT_SECONDS = 45
+
+
+def convert_to_pdf(src: Path, out_dir: Path) -> Path:
+    """Convert a word-processor document to PDF with LibreOffice."""
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        raise RuntimeError(
+            f"{src.suffix} CVs need LibreOffice to convert to PDF (soffice not found); "
+            "install it or upload a PDF."
+        )
+    subprocess.run(
+        [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(src)],
+        check=True,
+        capture_output=True,
+        timeout=CONVERT_TIMEOUT_SECONDS,
+    )
+    converted = out_dir / f"{src.stem}.pdf"
+    if not converted.exists():
+        raise RuntimeError(f"LibreOffice produced no PDF for {src.name}")
+    return converted
+
+
+def _fetch_github_bounded(resume: dict, fallback: dict) -> tuple[dict, str | None]:
+    """GitHub enrichment is best-effort network I/O; never let it stall an upload.
+
+    Runs in a daemon thread so a hung request cannot also block interpreter
+    exit. On timeout or error the previously stored data is kept.
+    """
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["data"] = fetch_github_for_resume(resume)
+        except Exception as e:  # best-effort enrichment; any failure falls back
+            box["error"] = e
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(GITHUB_TIMEOUT_SECONDS)
+    if worker.is_alive():
+        return fallback, f"GitHub fetch timed out after {GITHUB_TIMEOUT_SECONDS}s; kept stored GitHub data."
+    if "error" in box:
+        return fallback, f"GitHub fetch failed ({box['error']}); kept stored GitHub data."
+    return box.get("data") or {}, None
+
+
 def upload_cv(
     pdf_path: str,
     use_github: bool = True,
     evaluate: bool = True,
     user_id: int | None = None,
+    generalize: bool = True,
 ) -> dict:
+    """Build the profile from a CV (PDF, or DOCX/DOC/ODT/RTF converted to PDF).
+
+    The profile is saved as soon as extraction finishes, so the slow optional
+    stages after it (evaluation, generalized variant) can be skipped or
+    interrupted without losing the extraction.
+    """
     uid = resolve_user_id(user_id)
     src = Path(pdf_path).resolve()
     if not src.exists():
         raise FileNotFoundError(pdf_path)
 
+    started = time.monotonic()
+
+    def log(message: str) -> None:
+        print(f"[profile] +{time.monotonic() - started:.0f}s {message}", flush=True)
+
     profile_dir = _profile_dir(uid)
     profile_dir.mkdir(parents=True, exist_ok=True)
     dest = profile_dir / "source_cv.pdf"
-    shutil.copy2(src, dest)
+
+    with tempfile.TemporaryDirectory() as convert_dir:
+        if src.suffix.lower() in CONVERTIBLE_SUFFIXES:
+            log(f"Converting {src.suffix} to PDF…")
+            src = convert_to_pdf(src, Path(convert_dir))
+        # Re-processing the stored CV passes dest itself; copying a file onto
+        # itself raises SameFileError.
+        if src != dest.resolve():
+            shutil.copy2(src, dest)
 
     warnings: list[str] = []
+    previous = get_profile(uid) or {}
 
-    print("[profile] Extracting CV with hiring_agent…")
+    print_memory_warnings(get_config().get("ollama_host", "http://localhost:11434"))
+    log("Extracting CV with hiring_agent…")
     try:
         resume = extract_resume_from_pdf(str(dest))
     except HiringAgentError as e:
@@ -67,13 +144,23 @@ def upload_cv(
     (profile_dir / "resume.json").write_text(
         json.dumps(resume, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    stored_github = previous.get("github_json") or {}
+    # The old evaluation described the old CV, so it is dropped here.
+    save_profile(resume, str(dest), stored_github, None, user_id=uid)
+    log("CV extracted and saved.")
 
-    github_data = fetch_github_for_resume(resume) if use_github else {}
+    github_data: dict = {}
+    if use_github:
+        github_data, github_warning = _fetch_github_bounded(resume, stored_github)
+        if github_warning:
+            warnings.append(github_warning)
 
     evaluation = None
     ha_cfg = get_config().get("hiring_agent", {})
-    if evaluate and ha_cfg.get("evaluate_on_upload", True):
-        print("[profile] Running hiring_agent profile evaluation…")
+    if not evaluate:
+        log("Profile evaluation skipped.")
+    elif ha_cfg.get("evaluate_on_upload", True):
+        log("Running hiring_agent profile evaluation…")
         try:
             evaluation = evaluate_profile(resume, github_data)
         except HiringAgentError as e:
@@ -83,20 +170,29 @@ def upload_cv(
     name = (resume.get("basics") or {}).get("name", "candidate")
     work_n = len(resume.get("work") or [])
     proj_n = len(resume.get("projects") or [])
-    print(f"Profile saved for {name} ({work_n} work, {proj_n} projects)")
+    log(f"Profile saved for {name} ({work_n} work, {proj_n} projects)")
     if evaluation:
-        from src.hiring_agent_bridge import evaluation_total_score
-
         print(f"  Profile evaluation score: {evaluation_total_score(evaluation)}/100")
 
-    try:
-        from src.coaching.generalize_profile import build_general_resume
+    if generalize:
+        try:
+            from src.coaching.generalize_profile import build_general_resume
 
-        print("[profile] Building generalized resume variant…")
-        result = build_general_resume(uid)
-        print(f"  Generalized profile ready ({len(result.niche_terms)} niche terms)")
-    except Exception as e:
-        print(f"  [profile] Generalize skipped: {e}")
+            log("Building generalized resume variant…")
+            result = build_general_resume(uid)
+            print(f"  Generalized profile ready ({len(result.niche_terms)} niche terms)")
+        except Exception as e:
+            print(f"  [profile] Generalize skipped: {e}")
+    else:
+        log("Generalized variant skipped; matching uses the full resume until it is rebuilt "
+            "(python cli.py profile generalize).")
+
+    if previous:
+        counts = count_jobs_by_status(uid)
+        rescorable = counts.get("scored", 0) + counts.get("queued", 0)
+        if rescorable:
+            log(f"{rescorable} jobs were scored under the previous CV; "
+                "re-score them with: python cli.py rescore")
 
     return {**(get_profile(uid) or {}), "warnings": warnings}
 

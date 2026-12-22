@@ -1,0 +1,24 @@
+{# One row of the sources table. `s` is a platform source; `stats` its last run and job count. #}
+<tr class="border-b border-stone-100 dark:border-stone-800">
+  <td class="p-3">
+    <form hx-post="/sources/toggle" hx-target="closest tr" hx-swap="outerHTML">
+      <input type="hidden" name="source_id" value="{{ s.id }}">
+      <input type="hidden" name="enabled" value="{{ 'false' if s.enabled else 'true' }}">
+      <button type="submit" class="w-10 h-6 rounded-full relative transition-colors {{ 'bg-brand' if s.enabled else 'bg-stone-300 dark:bg-stone-600' }}">
+        <span class="absolute top-0.5 {{ 'left-5' if s.enabled else 'left-0.5' }} w-5 h-5 bg-white rounded-full shadow transition-all"></span>
+      </button>
+    </form>
+  </td>
+  <td class="p-3 font-medium text-stone-900 dark:text-stone-100">{{ s.name or s.id }}</td>
+  <td class="p-3 text-stone-500 dark:text-stone-400">{{ s.id }}</td>
+  <td class="p-3"><span class="px-2 py-0.5 rounded text-xs bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ s.adapter or '?' }}</span></td>
+  <td class="p-3 text-stone-500 dark:text-stone-400">{{ (stats.last_run_at or '')[:16].replace('T', ' ') or 'never' }}</td>
+  <td class="p-3">
+    {% if stats.last_status == 'error' %}
+    <span title="{{ stats.last_error }}" class="px-2 py-0.5 rounded text-xs bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-400 border border-red-100 dark:border-red-900">error</span>
+    {% elif stats.last_status %}
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900">{{ stats.last_status }}</span>
+    {% else %}—{% endif %}
+  </td>
+  <td class="p-3 text-right tabular-nums text-stone-600 dark:text-stone-300">{{ stats.active_jobs }}</td>
+</tr>

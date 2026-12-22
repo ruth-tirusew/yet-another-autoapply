@@ -107,6 +107,10 @@ def _template_html_path(user_id: int, slug: str) -> Path:
 
 
 def load_template_source(template: CvTemplate) -> str:
+    builtin = BUILTIN_DEFINITIONS.get(template.slug)
+    if template.kind == "builtin" and builtin:
+        # Compile live so users seeded with an older layout pick up improvements.
+        return compile_preset(builtin["preset"]())
     if template.kind == "custom" and template.html_path:
         path = Path(template.html_path)
         if path.exists():

@@ -97,7 +97,8 @@ class LexicalVerdictTests(unittest.TestCase):
         self.assertEqual(verdicts[0].evidence[0].chunk_id, "work-0")
 
     def test_weak_retrieval_reads_as_partial(self):
-        self.assertEqual(lexical_verdicts(REQUIREMENTS, {"r1": [(CHUNK, 0.3)]})[0].verdict, "partial")
+        self.assertEqual(lexical_verdicts(REQUIREMENTS, {"r1": [(CHUNK, 0.55)]})[0].verdict, "partial")
+        self.assertEqual(lexical_verdicts(REQUIREMENTS, {"r1": [(CHUNK, 0.3)]})[0].verdict, "missing")
 
     def test_no_evidence_reads_as_missing(self):
         verdicts = lexical_verdicts(REQUIREMENTS, {"r1": [], "r2": []})
@@ -107,3 +108,58 @@ class LexicalVerdictTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_judgement_tolerates_malformed_evidence_entries():
+    from src.matching.judge import _JudgeResponse
+
+    parsed = _JudgeResponse(
+        verdicts=[
+            {"id": "r1", "evidence": ["", "c3", {"chunk_id": "c4", "quote": "q"}]},
+            {"id": "r2", "evidence": ""},
+            {"id": "r3", "evidence": None},
+        ]
+    )
+    assert [e.chunk_id for e in parsed.verdicts[0].evidence] == ["c3", "c4"]
+    assert parsed.verdicts[1].evidence == [] and parsed.verdicts[2].evidence == []
+
+
+def test_dedicated_judge_model_is_pinned_for_judge_calls_only():
+    from src.llm.factory import get_pinned_model
+
+    seen = []
+
+    def fake_chat_json(*args, **kwargs):
+        seen.append(get_pinned_model())
+        return _response([])
+
+    cfg = {
+        "quality_model": "test-model",
+        "matching": {"judge_provider": "anthropic", "judge_model": "claude-haiku-5-5"},
+    }
+    with mock.patch("src.matching.judge.chat_json", side_effect=fake_chat_json), mock.patch(
+        "src.matching.judge.get_merged_config", return_value=cfg
+    ):
+        judge_requirements(REQUIREMENTS, RETRIEVED)
+
+    assert seen == [("anthropic", "claude-haiku-5-5")]
+    assert get_pinned_model() is None
+
+
+def test_judge_output_budget_defaults_and_is_configurable():
+    from src.matching.judge import JUDGE_NUM_PREDICT
+
+    for matching, expected in (({}, JUDGE_NUM_PREDICT), ({"judge_num_predict": 3000}, 3000)):
+        cfg = {"quality_model": "m", "matching": matching}
+        with mock.patch("src.matching.judge.chat_json", return_value=_response([])) as chat_json, mock.patch(
+            "src.matching.judge.get_merged_config", return_value=cfg
+        ):
+            judge_requirements(REQUIREMENTS, RETRIEVED)
+        assert chat_json.call_args.kwargs["num_predict"] == expected
+
+
+class LexicalThresholdTests(unittest.TestCase):
+    def test_typical_similarity_is_not_enough_to_call_a_requirement_met(self):
+        # A median technical chunk scores ~0.58 against almost any requirement.
+        self.assertEqual(lexical_verdicts(REQUIREMENTS, {"r1": [(CHUNK, 0.58)]})[0].verdict, "partial")
+        self.assertEqual(lexical_verdicts(REQUIREMENTS, {"r1": [(CHUNK, 0.72)]})[0].verdict, "met")

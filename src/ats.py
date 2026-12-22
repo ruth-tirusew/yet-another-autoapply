@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -134,6 +135,38 @@ def format_ats_context(
     return "\n".join(lines)
 
 
+# Warnings emitted when the LLM judge or requirement extraction failed and the
+# score was built from heuristics/retrieval alone. Such scores are inflated and
+# must not auto-queue a job.
+UNRELIABLE_JUDGING_MARKERS = (
+    "Too few requirements",
+    "fell back to retrieval only",
+    "extracted without a model",
+    "No requirements could be extracted",
+)
+
+_NON_ENGINEERING_TITLE = re.compile(
+    r"\b(copywriter|writer|editor|account (manager|executive)|sales|recruiter|"
+    r"marketing|customer success|paralegal|nurse|clinical|technologist|"
+    r"accountant|accounting|bookkeeper|auditor|payroll|controller|"
+    r"product (manager|owner)|program manager|project manager|head of|"
+    r"designer|human resources|hr|people (operations|partner)|talent|"
+    r"legal|counsel|attorney|community manager|operations manager|"
+    r"business development|partnerships?|support specialist)\b",
+    re.IGNORECASE,
+)
+_ENGINEERING_TITLE = re.compile(
+    r"\b(engineer|engineering|developer|programmer|architect|devops|sre)\b", re.IGNORECASE
+)
+
+def is_unreliable_judging(warnings: list[str]) -> bool:
+    return any(marker in w for w in warnings for marker in UNRELIABLE_JUDGING_MARKERS)
+
+
+def is_non_engineering_title(title: str) -> bool:
+    return bool(_NON_ENGINEERING_TITLE.search(title)) and not _ENGINEERING_TITLE.search(title)
+
+
 def should_queue(
     result: JobMatchResult,
     threshold: int,
@@ -143,6 +176,8 @@ def should_queue(
 ) -> tuple[bool, str]:
     if result.recommendation == "skip":
         return False, "ATS recommendation: skip"
+    if is_unreliable_judging(result.warnings):
+        return False, "Needs review: LLM judging fell back to heuristics"
     if result.overall_score < threshold:
         return False, f"Score {result.overall_score} below threshold {threshold}"
     if result.role_fit.score < role_fit_min:

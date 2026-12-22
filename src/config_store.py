@@ -21,7 +21,6 @@ COLLECTION_NAMES = [
     "auto_apply",
     "cover_letter",
     "hiring_agent",
-    "ever_jobs",
     "scheduler",
     "source_discovery",
     "filters",
@@ -34,6 +33,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         "role_fit_min": 15,
         "maybe_score_boost": 10,
         "stale_days": 30,
+        # Postings open longer than this are rejected before any LLM stage
+        # (see src/posting_age.py); 0 disables the check.
+        "max_posting_age_days": 7,
         "enrich_delay_seconds": 1.0,
         "crawl_delay_seconds": 1.5,
         "enrich_limit": 25,
@@ -52,6 +54,9 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         # "auto" follows llm_provider; set explicitly to embed with a
         # different backend than the one used for chat.
         "embedding_provider": "auto",
+        # Company boards behind aggregator jobs to crawl natively each run
+        # (see catalog_db.discover_target_companies); 0 disables discovery.
+        "discovered_target_max": 150,
         "niche_terms_extra": [],
         # grounded: extract requirements, retrieve evidence, judge each one,
         # recompute scores deterministically. llm/rules/hybrid are the legacy
@@ -98,7 +103,13 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         "provider": "ollama",
         "default": "deepseek-r1:1.5b",
         "quality": "gemma3:4b",
+        # Profile grading follows a long rubric that small models don't hold
+        # to; empty uses the quality model.
+        "grading": "",
         "ollama_host": "http://localhost:11434",
+        # Thinking models (qwen3.5, deepseek-r1) spend minutes reasoning per
+        # call on CPU; every call here is structured JSON, so off by default.
+        "ollama_think": False,
     },
     "applicant": {
         "name": "",
@@ -127,19 +138,11 @@ DEFAULT_COLLECTIONS: dict[str, Any] = {
         },
     },
     "cover_letter": {"max_words": 350, "tone": "concise"},
-    "hiring_agent": {"evaluate_on_upload": True},
-    "ever_jobs": {
-        "enabled": False,
-        "api_url": "http://localhost:3001",
-        "search_mode": "auto",
-        "search_term": "",
-        "search_groups": ["stack", "roles", "frameworks"],
-        "is_remote": True,
-        "results_wanted": 30,
-        "site_type": [
-            "remoteok", "remotive", "jobicy", "himalayas", "arbeitnow",
-            "weworkremotely", "fourdayweek", "golangjobs",
-        ],
+    "hiring_agent": {
+        "evaluate_on_upload": True,
+        # Role the profile grader calibrates to; empty falls back to the
+        # resume's own headline (basics.label), then the latest job title.
+        "target_role": "",
     },
     "scheduler": {"enabled": False, "crawl_interval_hours": 8},
     "source_discovery": {
@@ -221,7 +224,6 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     pipeline = raw.get("pipeline", {})
     auto = raw.get("auto_apply", {})
     models = raw.get("models", {})
-    ever = raw.get("ever_jobs", {})
 
     cfg = copy.deepcopy(raw)
     cfg["match_threshold"] = int(pipeline.get("match_threshold", 70))
@@ -235,10 +237,10 @@ def get_merged_config(user_id: int | None = None) -> dict[str, Any]:
     cfg["stale_job_days"] = int(pipeline.get("stale_days", 30))
     cfg["default_model"] = models.get("default", "deepseek-r1:1.5b")
     cfg["quality_model"] = models.get("quality", "gemma3:4b")
+    cfg["grading_model"] = models.get("grading") or cfg["quality_model"]
     cfg["ollama_host"] = models.get("ollama_host", "http://localhost:11434")
+    cfg["ollama_think"] = bool(models.get("ollama_think", False))
     cfg["llm_provider"] = models.get("provider", "ollama")
-    cfg["ever_jobs_url"] = ever.get("api_url", "http://localhost:3001")
-    cfg["ever_jobs_enabled"] = bool(ever.get("enabled", False))
     if "output" not in cfg:
         cfg["output"] = {"excel": "jobs_results.xlsx"}
     return cfg

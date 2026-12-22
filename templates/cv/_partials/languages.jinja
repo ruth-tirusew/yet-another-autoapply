@@ -1,0 +1,6 @@
+{% if resume.languages %}
+<section class="section section-languages">
+<h2>{{ section_title or 'Languages' }}</h2>
+<p class="skill-row">{% for l in resume.languages %}{% if l is mapping %}{{ l.language or '' }}{% if l.fluency %} ({{ l.fluency }}){% endif %}{% else %}{{ l }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+</section>
+{% endif %}

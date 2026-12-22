@@ -35,7 +35,7 @@ class SchedulerTests(unittest.TestCase):
         _, kwargs = mocked_instance.add_job.call_args
         self.assertEqual(kwargs["hours"], 8)
 
-    def test_job_closure_runs_platform_then_user_stages(self):
+    def test_job_closure_syncs_between_crawl_and_enrich(self):
         from src import scheduler
 
         with mock.patch(
@@ -45,18 +45,31 @@ class SchedulerTests(unittest.TestCase):
         ) as mocked_platform, mock.patch(
             "src.scheduler.run_user_stages"
         ) as mocked_user, mock.patch(
+            "src.scheduler.run_sync_stage"
+        ) as mocked_sync, mock.patch(
             "src.scheduler.set_tenant_user_id"
         ) as mocked_set_tenant:
+            calls = mock.Mock()
+            calls.attach_mock(mocked_platform, "platform")
+            calls.attach_mock(mocked_sync, "sync")
+            calls.attach_mock(mocked_user, "user")
             mocked_instance = mocked_cls.return_value
             scheduler.start_scheduler()
             job_fn = mocked_instance.add_job.call_args[0][0]
             job_fn()
 
-        mocked_platform.assert_called_once_with(crawl=True, enrich=True, embed=True)
-        mocked_set_tenant.assert_called_once_with(1)
-        mocked_user.assert_called_once_with(
-            sync=True, prefilter=True, match=True, generate=False, export=False, user_id=1
+        self.assertEqual(
+            calls.mock_calls,
+            [
+                mock.call.platform(crawl=True, enrich=False, embed=False),
+                mock.call.sync(user_id=1),
+                mock.call.platform(crawl=False, enrich=True, embed=True),
+                mock.call.user(
+                    sync=False, prefilter=True, match=True, generate=False, user_id=1
+                ),
+            ],
         )
+        mocked_set_tenant.assert_called_once_with(1)
 
 
 if __name__ == "__main__":

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import time
 
 from src.crawler.adapters.base import BaseAdapter
 from src.crawler.filters import is_relevant, is_worldwide, normalize_job
-from src.crawler.http import clean, get
+from src.crawler.http import FULL_DESCRIPTION_CHARS, clean, get
 
 
 class GreenhouseAdapter(BaseAdapter):
@@ -15,6 +16,20 @@ class GreenhouseAdapter(BaseAdapter):
         if not companies:
             return []
 
+        # Per-slug fetch outcome (True = fetched successfully, even if 0
+        # jobs; False = the request failed) — set by _fetch_company. Lets a
+        # caller (TargetCompaniesAdapter) tell "this company genuinely has
+        # no open roles right now" apart from "the fetch failed", which
+        # matters for deciding whether it's safe to mark any of that
+        # company's previously-seen jobs as closed.
+        self.company_status: dict[str, bool] = {}
+        # Every URL this company's own listing showed, before the
+        # relevance/location filters below drop most of them — a closing
+        # check (TargetCompaniesAdapter/expire_missing_catalog_jobs) must
+        # compare against the company's *full* current listing, not just
+        # the subset this crawl happened to keep for matching, or a job
+        # that's merely irrelevant/wrong-location would read as "closed".
+        self.company_urls: dict[str, set[str]] = {}
         jobs: list[dict] = []
         multi = len(companies) > 1
         for slug, display in companies:
@@ -47,9 +62,13 @@ class GreenhouseAdapter(BaseAdapter):
             if r.status_code != 200:
                 if not quiet:
                     print(f"  Greenhouse ({display}): 0")
+                self.company_status[slug] = False
                 return []
             for item in r.json().get("jobs", []):
                 title = item.get("title", "")
+                url = item.get("absolute_url", "")
+                if url:
+                    self.company_urls.setdefault(slug, set()).add(url)
                 if not is_relevant(title):
                     continue
                 loc = item.get("location", {}).get("name", "") or "Remote"
@@ -59,17 +78,22 @@ class GreenhouseAdapter(BaseAdapter):
                     source=f"Greenhouse ({display})",
                     title=title,
                     company=display,
-                    url=item.get("absolute_url", ""),
+                    url=url,
                     location=loc,
-                    date_posted=item.get("updated_at", ""),
-                    description=clean(item.get("content", "")),
+                    # updated_at moves on every edit; first_published is the posting date.
+                    date_posted=item.get("first_published", ""),
+                    description=clean(html.unescape(item.get("content", "")), FULL_DESCRIPTION_CHARS),
                     source_id=str(item.get("id", "")),
+                    source_tier="native",
+                    company_slug=slug,
                 )
                 if job:
                     jobs.append(job)
             time.sleep(0.5)
+            self.company_status[slug] = True
         except Exception as e:
             print(f"  [Greenhouse/{slug}] {e}")
+            self.company_status[slug] = False
 
         if not quiet:
             print(f"  Greenhouse ({display}): {len(jobs)}")

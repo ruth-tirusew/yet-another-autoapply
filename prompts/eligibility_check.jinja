@@ -1,0 +1,15 @@
+Candidate: lives in {{ country }}, is not authorized to work in the United States, Canada, the United Kingdom or the EU, and would work remotely from {{ country }}. They would need visa sponsorship to be hired as an employee in any of those places.
+
+## Posting
+Title: {{ job_title }}
+Company: {{ job_company }}
+Listed location: {{ job_location }}
+
+{{ job_text }}
+
+## Instructions
+Return JSON: {"eligible": "yes" | "no" | "unclear", "evidence": "<a short quote from the posting, or empty>"}
+
+- "no" when the posting limits who can be hired to countries, regions or states that do not include {{ country }}; or requires work authorization or residence in such a place; or says it cannot sponsor visas for a role hired in a country the candidate does not live in (for example "hired within the United States", "approved to hire in ...", "must be authorized to work in the U.S.", "applicants from anywhere in the U.S.").
+- "yes" when the posting says it is open worldwide or anywhere, or names {{ country }} or its region as allowed.
+- "unclear" when nothing restricts hiring but nothing says it is open to {{ country }} either. A location that only says "Remote" is "unclear", not "yes".
