@@ -1,11 +1,15 @@
 {% if resume.projects and resume.work %}
+<section class="section section-projects">
 <h2>{{ section_title or 'Projects' }}</h2>
 {% for p in resume.projects %}
-<div class="entry">
-<h3>{{ p.name or 'Project' }}</h3>
-{% if p.startDate or p.endDate %}<p class="meta">{{ p.startDate or '' }}{% if p.startDate or p.endDate %} – {% endif %}{{ p.endDate or 'Present' }}</p>{% endif %}
-{% if p.highlights %}<ul>{% for h in p.highlights %}<li>{{ h }}</li>{% endfor %}</ul>{% elif p.description %}<p>{{ p.description }}</p>{% endif %}
-{% if p.technologies %}<p class="meta">{{ p.technologies|join(', ') }}</p>{% endif %}
+<article class="entry">
+<div class="entry-head">
+<h3>{{ p.name or 'Project' }}{% if p.technologies %} | <span class="org">{{ p.technologies|join(', ') }}</span>{% endif %}</h3>
+{% if p.dates %}<span class="dates">{{ p.dates }}</span>{% endif %}
 </div>
+{% if p.description %}<p class="entry-summary">{{ p.description }}</p>{% endif %}
+{% if p.highlights %}<ul>{% for h in p.highlights %}<li>{{ h }}</li>{% endfor %}</ul>{% endif %}
+</article>
 {% endfor %}
+</section>
 {% endif %}

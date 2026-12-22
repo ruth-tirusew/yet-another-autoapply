@@ -1,2 +1,7 @@
 {% set b = resume.basics or {} %}
-{% if b.summary %}<p class="summary">{{ b.summary }}</p>{% endif %}
+{% if b.summary %}
+<section class="section section-summary">
+<h2>{{ section_title or 'Summary' }}</h2>
+<p class="summary">{{ b.summary }}</p>
+</section>
+{% endif %}

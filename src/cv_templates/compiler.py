@@ -16,6 +16,8 @@ _SECTION_PARTIALS = {
     "work": "work.jinja",
     "projects": "projects.jinja",
     "education": "education.jinja",
+    "certificates": "certificates.jinja",
+    "languages": "languages.jinja",
 }
 
 
@@ -26,10 +28,10 @@ def _load_partial(name: str) -> str:
 
 def _heading_size(scale: str) -> tuple[str, str, str]:
     if scale == "compact":
-        return "22px", "16px", "14px"
+        return "24px", "15px", "14px"
     if scale == "large":
-        return "32px", "20px", "16px"
-    return "28px", "18px", "15px"
+        return "32px", "19px", "16px"
+    return "28px", "17px", "15px"
 
 
 def _build_css(preset: CvTemplatePreset) -> str:
@@ -38,90 +40,133 @@ def _build_css(preset: CvTemplatePreset) -> str:
     typo = preset.typography
     colors = preset.colors
     compact = preset.layout == "compact"
-    line_height = "1.4" if compact else "1.5"
-    section_margin = "16px" if compact else "24px"
+    line_height = "1.3" if compact else "1.4"
+    section_margin = "8px" if compact else "10px"
+    entry_gap = "6px" if compact else "8px"
+    contact_size = "12px" if compact else "13px"
 
     css = f"""
+@page {{
+  size: {page.size};
+  margin: {page.margin};
+}}
+* {{
+  box-sizing: border-box;
+}}
+html {{
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}}
 body {{
   font-family: {typo.font_family};
   max-width: {page.max_width};
   margin: {page.margin} auto;
+  padding: 0 16px;
   line-height: {line_height};
   color: {colors.text};
   background: #fff;
   font-size: {typo.body_size};
 }}
+p {{
+  margin: 0;
+}}
 .header {{
-  border-bottom: 2px solid {colors.accent};
-  padding-bottom: 12px;
-  margin-bottom: 4px;
+  text-align: center;
+  margin-bottom: {section_margin};
 }}
 h1 {{
   margin: 0;
   color: {colors.heading};
   font-size: {h1};
-  font-weight: 700;
-  letter-spacing: 0.2px;
+  font-weight: 400;
+  line-height: 1.2;
+}}
+.headline {{
+  color: {colors.heading};
+  font-size: {h3};
 }}
 .contact {{
   color: {typo.meta_color};
-  font-size: 13px;
-  margin-top: 6px;
+  font-size: {contact_size};
 }}
-.contact .sep {{
-  color: {colors.border};
-  margin: 0 6px;
+.section {{
+  margin-top: {section_margin};
 }}
 h2 {{
-  border-bottom: 2px solid {colors.accent};
-  margin-top: {section_margin};
-  margin-bottom: 10px;
+  margin: 0 0 {entry_gap};
+  padding-bottom: 1px;
+  border-bottom: 1px solid {colors.border};
   color: {colors.heading};
   font-size: {h2};
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding-bottom: 4px;
+  font-weight: 400;
+  line-height: 1.3;
+  break-after: avoid;
+  page-break-after: avoid;
 }}
 h3 {{
-  color: {colors.heading};
-  font-size: {h3};
-  font-weight: 600;
-  margin: 0 0 2px;
+  margin: 0;
+  color: {colors.text};
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
 }}
 .org {{
-  color: {typo.meta_color};
-  font-weight: 400;
+  font-style: italic;
 }}
 .entry {{
-  margin-bottom: {section_margin};
+  margin-bottom: {entry_gap};
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+.entry-compact {{
+  margin-bottom: 2px;
+}}
+.entry:last-child {{
+  margin-bottom: 0;
+}}
+.entry-head {{
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  break-after: avoid;
+  page-break-after: avoid;
+}}
+.dates {{
+  flex-shrink: 0;
+  white-space: nowrap;
+}}
+.entry-summary {{
+  margin: 1px 0;
 }}
 ul {{
-  margin: 6px 0 0;
-  padding-left: 20px;
+  margin: 1px 0 0;
+  padding-left: 18px;
 }}
 li {{
-  margin-bottom: 3px;
-}}
-.meta {{
-  color: {typo.meta_color};
-  font-size: 13px;
-  margin: 0 0 6px;
+  margin-bottom: 1px;
 }}
 .summary {{
-  margin-top: 12px;
+  margin: 0;
 }}
-.skill-tags {{
-  line-height: 1.8;
+.skill-row {{
+  margin: 0;
+}}
+ul.skill-tags {{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }}
 .skill-tag {{
-  display: inline-block;
   background: {colors.accent}15;
   color: {colors.heading};
   border: 1px solid {colors.border};
   border-radius: 4px;
-  padding: 2px 8px;
-  margin: 2px 4px 2px 0;
+  padding: 1px 8px;
+  margin: 0;
   font-size: 12px;
 }}
 """
@@ -130,7 +175,8 @@ li {{
 @media print {
   body { color: #000; background: #fff; }
   h1, h2, h3, p, li { color: #000; }
-  .meta { color: #333; }
+  .contact { color: #333; }
+  body { margin: 0 auto; padding: 0; }
 }
 """
     return css.strip()
@@ -153,7 +199,7 @@ def _render_section(section: SectionPreset, preset: CvTemplatePreset) -> str:
             return ""
         body = _load_partial(partial_file)
 
-    if section_id in ("work", "projects", "education", "skills") and title:
+    if section_id in ("work", "projects", "education", "skills", "certificates", "languages") and title:
         body = f"{{% set section_title = {json.dumps(title)} %}}\n" + body
 
     return body
@@ -167,11 +213,18 @@ def compile_preset(preset: CvTemplatePreset) -> str:
     show_profiles = "true" if preset.show_profiles else "false"
 
     return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{{{ (resume.basics or {{}}).name or 'Resume' }}}} - Resume</title>
+<style>
 {css}
-</style></head><body>
+</style></head>
+<body>
+<main class="resume">
 {{% set show_profiles = {show_profiles} %}}
 {section_html}
+</main>
 </body></html>"""
 
 

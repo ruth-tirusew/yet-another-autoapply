@@ -1,4 +1,6 @@
 {% if resume.skills %}
+<section class="section section-skills">
 <h2>{{ section_title or 'Skills' }}</h2>
-<p class="skill-tags">{% for s in resume.skills %}<span class="skill-tag">{{ s.name or '' }}</span>{% endfor %}</p>
+<ul class="skill-tags">{% for s in resume.skills %}{% if s.name %}<li class="skill-tag">{{ s.name }}</li>{% endif %}{% endfor %}</ul>
+</section>
 {% endif %}

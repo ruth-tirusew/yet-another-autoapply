@@ -18,16 +18,16 @@ def _base_sections() -> list[SectionPreset]:
 def classic_preset() -> CvTemplatePreset:
     return CvTemplatePreset(
         version=1,
-        page=PagePreset(size="A4", margin="40px", max_width="800px"),
+        page=PagePreset(size="A4", margin="32px", max_width="800px"),
         typography=TypographyPreset(
-            font_family="Arial, sans-serif",
+            font_family="'Noto Serif', 'DejaVu Serif', Georgia, 'Times New Roman', serif",
             heading_scale="default",
-            body_size="14px",
-            meta_color="#475569",
+            body_size="13px",
+            meta_color="#1f2937",
         ),
         colors=ColorsPreset(
-            text="#1e293b",
-            heading="#0f172a",
+            text="#111827",
+            heading="#111827",
             accent="#2563eb",
             border="#cbd5e1",
         ),
@@ -78,7 +78,7 @@ def modern_preset() -> CvTemplatePreset:
 BUILTIN_DEFINITIONS: dict[str, dict] = {
     "classic": {
         "name": "Classic",
-        "description": "Clean single-column layout matching the original resume style.",
+        "description": "Centered serif header, hairline section rules and right-aligned dates.",
         "preset": classic_preset,
     },
     "compact": {

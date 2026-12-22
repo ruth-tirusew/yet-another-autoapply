@@ -1,15 +1,14 @@
 {% set b = resume.basics or {} %}
 {% set loc = b.location or {} %}
-<div class="header">
+<header class="header">
 <h1>{{ b.name or 'Candidate' }}</h1>
-<p class="contact">{% set parts = [] %}
-{%- if b.email %}{% set _ = parts.append(b.email) %}{% endif -%}
-{%- if b.phone %}{% set _ = parts.append(b.phone) %}{% endif -%}
-{%- if loc.city %}{% set _ = parts.append(loc.city) %}{% endif -%}
-{%- if b.url %}{% set _ = parts.append(b.url) %}{% endif -%}
-{%- for part in parts %}{{ part }}{% if not loop.last %}<span class="sep">·</span>{% endif %}{% endfor -%}
-</p>
+{% if b.label %}<p class="headline">{{ b.label }}</p>{% endif %}
+{% set place = [loc.city, loc.region, loc.countryCode] | select | join(', ') %}
+{% set primary = [place, b.phone, b.email] | select | list %}
+{% set links = [b.url_display or b.url] | select | list %}
 {% if show_profiles and b.profiles %}
-<p class="contact">{% for p in b.profiles %}{{ p.network or '' }}: {{ p.url or '' }}{% if not loop.last %}<span class="sep">·</span>{% endif %}{% endfor %}</p>
+{% for p in b.profiles %}{% set _ = links.append(p.url_display or p.url) if (p.url_display or p.url) else None %}{% endfor %}
 {% endif %}
-</div>
+{% if primary %}<p class="contact">{{ primary | join(' | ') }}</p>{% endif %}
+{% if links %}<p class="contact">{{ links | join(' | ') }}</p>{% endif %}
+</header>
