@@ -139,6 +139,7 @@ def format_ats_context(
 # score was built from heuristics/retrieval alone. Such scores are inflated and
 # must not auto-queue a job.
 UNRELIABLE_JUDGING_MARKERS = (
+    "Too few requirements",
     "fell back to retrieval only",
     "extracted without a model",
     "No requirements could be extracted",
@@ -146,13 +147,17 @@ UNRELIABLE_JUDGING_MARKERS = (
 
 _NON_ENGINEERING_TITLE = re.compile(
     r"\b(copywriter|writer|editor|account (manager|executive)|sales|recruiter|"
-    r"marketing|customer success|paralegal|nurse|clinical|technologist)\b",
+    r"marketing|customer success|paralegal|nurse|clinical|technologist|"
+    r"accountant|accounting|bookkeeper|auditor|payroll|controller|"
+    r"product (manager|owner)|program manager|project manager|head of|"
+    r"designer|human resources|hr|people (operations|partner)|talent|"
+    r"legal|counsel|attorney|community manager|operations manager|"
+    r"business development|partnerships?|support specialist)\b",
     re.IGNORECASE,
 )
 _ENGINEERING_TITLE = re.compile(
-    r"\b(engineer|developer|programmer|architect|devops|sre)\b", re.IGNORECASE
+    r"\b(engineer|engineering|developer|programmer|architect|devops|sre)\b", re.IGNORECASE
 )
-
 
 def is_unreliable_judging(warnings: list[str]) -> bool:
     return any(marker in w for w in warnings for marker in UNRELIABLE_JUDGING_MARKERS)

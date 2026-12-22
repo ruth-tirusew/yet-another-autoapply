@@ -113,6 +113,19 @@ class ExperienceAndRoleFitTests(unittest.TestCase):
         score = compute_experience_match(years_required=None, candidate_years=3.0)
         self.assertGreater(score.score, 25)
 
+    def test_non_engineering_title_zeroes_role_fit_even_at_same_seniority(self):
+        score = compute_role_fit(
+            posting_seniority="senior", candidate_seniority="senior", job_title="Senior Accountant"
+        )
+        self.assertEqual(score.score, 0)
+        self.assertIn("Non-engineering", score.evidence)
+
+    def test_engineering_title_keeps_seniority_based_role_fit(self):
+        score = compute_role_fit(
+            posting_seniority="senior", candidate_seniority="senior", job_title="Senior Backend Engineer"
+        )
+        self.assertEqual(score.score, score.max)
+
     def test_same_level_scores_full_role_fit(self):
         score = compute_role_fit(posting_seniority="senior", candidate_seniority="senior")
         self.assertEqual(score.score, 25)
@@ -228,3 +241,67 @@ class BuildResultTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RelevanceScalingTests(unittest.TestCase):
+    def _verdicts(self, met, missing):
+        from src.matching.models import RequirementVerdict
+
+        return [
+            RequirementVerdict(id=f"r{i}", text=f"r{i}", kind="must", category="skill", verdict=v)
+            for i, v in enumerate(["met"] * met + ["missing"] * missing)
+        ]
+
+    def test_full_must_coverage_leaves_experience_and_role_fit_unscaled(self):
+        from src.matching.scoring import relevance_factor
+
+        self.assertEqual(relevance_factor(self._verdicts(5, 0)), 1.0)
+
+    def test_no_must_coverage_floors_the_factor(self):
+        from src.matching.scoring import RELEVANCE_FLOOR, relevance_factor
+
+        self.assertEqual(relevance_factor(self._verdicts(0, 5)), RELEVANCE_FLOOR)
+
+    def test_factor_rises_with_coverage(self):
+        from src.matching.scoring import relevance_factor
+
+        factors = [relevance_factor(self._verdicts(m, 10 - m)) for m in (0, 3, 5, 8, 10)]
+        self.assertEqual(factors, sorted(factors))
+
+    def test_an_irrelevant_job_no_longer_earns_full_experience_and_role_fit(self):
+        from src.matching.models import Requirement, RequirementSet
+
+        req_set = RequirementSet(
+            requirements=[Requirement(id=f"r{i}", text=f"r{i}", kind="must") for i in range(5)],
+            seniority="senior",
+            years_required=2,
+        )
+        result = build_result(
+            verdicts=self._verdicts(0, 5),
+            req_set=req_set,
+            candidate_years=6.0,
+            candidate_seniority="senior",
+            job_title="Backend Engineer",
+            threshold=70,
+            role_fit_min=15,
+        )
+        self.assertLess(result.experience_match.score, 10)
+        self.assertLess(result.overall_score, 20)
+        self.assertEqual(result.recommendation, "skip")
+        self.assertIn("Scaled", result.experience_match.evidence)
+
+    def test_retrieval_only_verdicts_cannot_reach_apply(self):
+        from src.matching.judge import RETRIEVAL_ONLY_NOTE
+        from src.matching.models import Requirement, RequirementSet, RequirementVerdict
+
+        verdicts = [
+            RequirementVerdict(id=f"r{i}", text=f"r{i}", kind="must", category="skill", verdict="met", note=RETRIEVAL_ONLY_NOTE)
+            for i in range(6)
+        ]
+        req_set = RequirementSet(requirements=[Requirement(id=f"r{i}", text=f"r{i}", kind="must") for i in range(6)], seniority="senior", years_required=2)
+        result = build_result(
+            verdicts=verdicts, req_set=req_set, candidate_years=6.0, candidate_seniority="senior",
+            job_title="Backend Engineer", threshold=70, role_fit_min=15,
+        )
+        self.assertEqual(result.recommendation, "maybe")
+        self.assertTrue(any("retrieval similarity only" in w for w in result.warnings))

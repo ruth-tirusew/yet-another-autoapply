@@ -12,9 +12,11 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from src.ats import JobMatchResult
+from src.llm.errors import LLMQuotaError
 from src.matching import judge as judge_mod
 from src.matching import requirements as req_mod
 from src.matching.chunking import chunk_resume
+from src.matching.citations import CvText, load_cv_text
 from src.matching.models import RequirementSet, ResumeChunk
 from src.matching.retrieval import Retriever
 from src.matching.scoring import (
@@ -24,6 +26,9 @@ from src.matching.scoring import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Postings yielding fewer requirements than this score on too little evidence.
+MIN_REQUIREMENTS = 4
 
 PROMPT_VERSION = f"{req_mod.PROMPT_VERSION}+{judge_mod.PROMPT_VERSION}"
 
@@ -45,6 +50,8 @@ class MatchContext:
     model: str
     allow_llm: bool = True
     warnings: list[str] = field(default_factory=list)
+    cv_text: CvText | None = None
+    must_coverage_min: float = 0.5
 
     @classmethod
     def build(
@@ -67,6 +74,9 @@ class MatchContext:
             allow_vectors=allow_vectors,
         )
         warnings = [retriever.warning] if retriever.warning else []
+        cv_text = load_cv_text(user_id)
+        if not cv_text.available:
+            warnings.append("CV source text unavailable; evidence quotes were not verified against it.")
         return cls(
             user_id=user_id,
             resume=resume,
@@ -77,10 +87,12 @@ class MatchContext:
             candidate_summary=str((resume.get("basics") or {}).get("summary") or ""),
             threshold=int(cfg.get("match_threshold", 70)),
             role_fit_min=int(pipeline.get("role_fit_min", 15)),
+            must_coverage_min=float(matching.get("must_coverage_min", 0.5)),
             seniority_levels=list(rules.get("seniority_levels") or DEFAULT_SENIORITY_LEVELS),
             model=str(cfg.get("quality_model") or ""),
             allow_llm=allow_llm,
             warnings=warnings,
+            cv_text=cv_text,
         )
 
 
@@ -105,6 +117,14 @@ def grounded_match(
         warnings.append("Requirements extracted without a model (bullet heuristics).")
     if not req_set.requirements:
         warnings.append("No requirements could be extracted from this posting.")
+    else:
+        min_requirements = int(cfg.get("matching", {}).get("min_requirements", MIN_REQUIREMENTS))
+        if len(req_set.requirements) < min_requirements:
+            # A coverage percentage over two generic lines is not evidence of fit.
+            warnings.append(
+                f"Too few requirements extracted ({len(req_set.requirements)} < {min_requirements}) "
+                "to trust a grounded score."
+            )
 
     job_key = str(job.get("catalog_job_id") or job.get("id") or "")
     retrieved = ctx.retriever.retrieve(req_set.requirements, job_key=job_key)
@@ -120,7 +140,10 @@ def grounded_match(
                     retrieved,
                     candidate_summary=ctx.candidate_summary,
                     model=ctx.model or None,
+                    cv_text=ctx.cv_text,
                 )
+            except LLMQuotaError:
+                raise  # no capacity is not a verdict: leave the job unscored, not keyword-scored
             except Exception as e:
                 logger.warning("[match] judge failed for job %s: %s", job.get("id"), e)
                 warnings.append(f"Requirement judging fell back to retrieval only ({e}).")
@@ -136,6 +159,7 @@ def grounded_match(
         job_title=job.get("title", "") or "",
         threshold=ctx.threshold,
         role_fit_min=ctx.role_fit_min,
+        must_coverage_min=getattr(ctx, "must_coverage_min", 0.5),
         seniority_levels=ctx.seniority_levels,
         retrieval=ctx.retriever.backend,
         model=ctx.model if ctx.allow_llm else "",

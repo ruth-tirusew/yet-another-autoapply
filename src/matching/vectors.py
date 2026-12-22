@@ -134,6 +134,10 @@ def embedding_settings(user_id: int | None = None) -> tuple[str, str]:
             # Vectors from different backends aren't comparable, so embed
             # locally rather than with whichever chat provider answered.
             provider = "ollama"
+        elif provider not in DEFAULT_EMBED_MODELS:
+            # Chat-only providers (Groq, Anthropic) have no embeddings API;
+            # following them would silently disable vectors and the prefilter.
+            provider = "ollama"
     model = str(matching.get("embedding_model") or "").strip()
 
     # A configured model that is known to belong to a *different* provider is

@@ -135,7 +135,10 @@ def prefilter_job(
 
     job = dict(row)
     job_title = job.get("title") or ""
-    job_description = job.get("description_full") or job.get("description_short") or ""
+    # The short description is a ~350-char snippet, often company boilerplate;
+    # skipping is terminal, so only a full description may decide it. Without
+    # one the job stays 'new' and is prefiltered after enrichment fills it in.
+    job_description = job.get("description_full") or ""
     if not job_description.strip():
         return None
 

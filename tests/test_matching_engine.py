@@ -154,7 +154,7 @@ class GroundedMatchTests(TempDBTestCase):
     def test_result_records_provenance_for_comparability(self):
         result, _ = self._match()
         self.assertEqual(result.model, "test-model")
-        self.assertIn("req-v1", result.prompt_version)
+        self.assertIn("req-v2", result.prompt_version)
         self.assertEqual(result.retrieval, "lexical")
         self.assertTrue(any("embedding" in w.lower() for w in result.warnings))
 
