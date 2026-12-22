@@ -117,6 +117,27 @@
 </div>
 {% endif %}
 
+{% if model_runs %}
+<div class="bg-white dark:bg-stone-900 rounded-xl p-4 shadow-sm border border-stone-100 dark:border-stone-800 mb-4">
+  <h3 class="font-semibold text-stone-900 dark:text-stone-100 mb-3">Model comparison</h3>
+  <table class="w-full text-sm">
+    <thead class="text-left text-xs text-stone-500 uppercase">
+      <tr><th class="py-1 pr-3">Model</th><th class="py-1 pr-3">Score</th><th class="py-1 pr-3">Verdict</th><th class="py-1">Summary</th></tr>
+    </thead>
+    <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
+      {% for r in model_runs %}
+      <tr>
+        <td class="py-1.5 pr-3 whitespace-nowrap">{{ r.provider }}/{{ r.model }}<div class="text-xs text-stone-400">{{ r.batch_id }}</div></td>
+        <td class="py-1.5 pr-3">{{ r.score|int if r.score is not none else '—' }}</td>
+        <td class="py-1.5 pr-3">{{ r.recommendation or '—' }}</td>
+        <td class="py-1.5 text-stone-600 dark:text-stone-400">{{ r.error or r.summary or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 {% if match %}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
   <div class="bg-white dark:bg-stone-900 rounded-xl p-4 shadow-sm border border-stone-100 dark:border-stone-800 lg:col-span-2">

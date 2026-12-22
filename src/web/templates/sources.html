@@ -6,27 +6,18 @@
 <div class="bg-white dark:bg-stone-900 rounded-xl shadow-sm border border-stone-100 dark:border-stone-800 overflow-hidden mb-6">
   <table class="w-full text-sm">
     <thead><tr class="text-left text-stone-500 dark:text-stone-400 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-stone-800/50">
-      <th class="p-3">Enabled</th><th class="p-3">Name</th><th class="p-3">ID</th><th class="p-3">Adapter</th>
+      <th class="p-3">Enabled</th><th class="p-3">Name</th><th class="p-3">ID</th><th class="p-3">Adapter</th><th class="p-3">Last run</th><th class="p-3">Status</th><th class="p-3 text-right">Active jobs</th>
     </tr></thead>
     <tbody>
       {% for s in sources %}
-      <tr class="border-b border-stone-100 dark:border-stone-800">
-        <td class="p-3">
-          <form hx-post="/sources/toggle" hx-target="closest tr" hx-swap="outerHTML">
-            <input type="hidden" name="source_id" value="{{ s.id }}">
-            <input type="hidden" name="enabled" value="{{ 'false' if s.enabled else 'true' }}">
-            <button type="submit" class="w-10 h-6 rounded-full relative transition-colors {{ 'bg-brand' if s.enabled else 'bg-stone-300 dark:bg-stone-600' }}">
-              <span class="absolute top-0.5 {{ 'left-5' if s.enabled else 'left-0.5' }} w-5 h-5 bg-white rounded-full shadow transition-all"></span>
-            </button>
-          </form>
-        </td>
-        <td class="p-3 font-medium text-stone-900 dark:text-stone-100">{{ s.name or s.id }}</td>
-        <td class="p-3 text-stone-500 dark:text-stone-400">{{ s.id }}</td>
-        <td class="p-3"><span class="px-2 py-0.5 rounded text-xs bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ s.adapter or '?' }}</span></td>
-      </tr>
+      {% set stats = source_stats[s.id] %}
+      {% include "partials/source_row.html" %}
       {% endfor %}
     </tbody>
   </table>
+  <p class="p-3 text-xs text-stone-500 dark:text-stone-400">
+    This is the list the crawl runs, shared by everyone. Not shown above: {{ target_jobs }} active jobs from target company boards.
+  </p>
 </div>
 
 <div class="bg-white dark:bg-stone-900 rounded-xl p-5 shadow-sm border border-stone-100 dark:border-stone-800">

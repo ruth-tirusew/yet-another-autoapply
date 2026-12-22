@@ -11,7 +11,7 @@ from src.db import delete_llm_credential, list_llm_credentials_meta, save_llm_cr
 from src.keywords import INCLUDE_GROUPS, get_keywords_config
 from src.settings import get_config, reload_config, reload_sources
 from src.tenant import get_tenant_user_id, resolve_user_id
-from src.user_config import get_user_sources, load_user_config_raw, save_user_config_section, save_user_sources
+from src.user_config import load_user_config_raw, save_user_config_section
 
 
 def _scope_user_id(user_id: int | None = None) -> int | None:
@@ -89,7 +89,7 @@ class ModelsConfig(BaseModel):
     @field_validator("provider")
     @classmethod
     def validate_provider(cls, v: str) -> str:
-        return v if v in ("ollama", "groq", "gemini", "auto") else "ollama"
+        return v if v in ("ollama", "groq", "gemini", "anthropic", "auto") else "ollama"
 
 
 class KeywordsConfig(BaseModel):
@@ -162,7 +162,15 @@ def get_full_config() -> dict[str, Any]:
 def save_models_config(data: dict[str, Any]) -> None:
     validated = ModelsConfig(**data)
     uid = _scope_user_id()
+    # Merge into the stored block: it also holds keys this form has no field
+    # for (e.g. ollama_think), which a fresh dict would silently erase.
+    stored = (
+        get_collection("models", user_id=uid)
+        if uid is not None
+        else get_collection("models", scope="platform", scope_id=0)
+    )
     models_data = {
+        **stored,
         "provider": validated.provider,
         "default": validated.default_model,
         "quality": validated.quality_model,
@@ -171,14 +179,14 @@ def save_models_config(data: dict[str, Any]) -> None:
     }
     if uid is not None:
         save_collection("models", models_data, user_id=uid)
-        if validated.api_key.strip() and validated.provider in ("groq", "gemini"):
+        if validated.api_key.strip() and validated.provider in ("groq", "gemini", "anthropic"):
             save_llm_credential(uid, validated.provider, validated.api_key.strip())
         matching = get_collection("matching", user_id=uid)
         matching["embedding_model"] = validated.embedding_model
         save_collection("matching", matching, user_id=uid)
     else:
         save_collection("models", models_data, scope="platform", scope_id=0)
-        if validated.api_key.strip() and validated.provider in ("groq", "gemini"):
+        if validated.api_key.strip() and validated.provider in ("groq", "gemini", "anthropic"):
             save_llm_credential(1, validated.provider, validated.api_key.strip())
         matching = get_collection("matching", scope="platform", scope_id=0)
         matching["embedding_model"] = validated.embedding_model
@@ -235,31 +243,67 @@ def save_integrations_config(data: dict[str, Any]) -> None:
 
 
 def toggle_source(source_id: str, enabled: bool) -> None:
-    uid = _scope_user_id()
-    if uid is not None:
-        sources = get_user_sources(uid)
-        for s in sources:
-            if s.get("id") == source_id:
-                s["enabled"] = enabled
-                break
-        save_user_sources(uid, sources)
-        reload_sources()
-        return
-    from src.config_store import list_sources, save_sources
+    """Enable or disable a source in the platform list, which is what the crawl reads."""
+    from src.config_store import PLATFORM_SOURCES_USER_ID, list_sources, save_sources
 
-    sources = list_sources()
+    sources = list_sources(PLATFORM_SOURCES_USER_ID)
     for s in sources:
         if s.get("id") == source_id:
             s["enabled"] = enabled
             break
-    save_sources(sources)
+    save_sources(sources, PLATFORM_SOURCES_USER_ID)
     reload_sources()
 
 
 def get_sources_list() -> list[dict[str, Any]]:
-    uid = _scope_user_id()
-    if uid is not None:
-        return get_user_sources(uid)
-    from src.config_store import list_sources
+    """The platform source list: the one ``crawl_all`` runs, not a per-user copy."""
+    from src.config_store import PLATFORM_SOURCES_USER_ID, list_sources
 
-    return list_sources()
+    return list_sources(PLATFORM_SOURCES_USER_ID)
+
+
+_ATS_ADAPTERS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
+
+
+def _source_owns_label(source: dict[str, Any], label: str) -> bool:
+    """Whether a catalog job's ``source`` label was written by this source."""
+    if label in (source.get("name"), source.get("source_label")):
+        return True
+    adapter = source.get("adapter")
+    if adapter == "board_directory":
+        return label.startswith("Directory:")
+    if adapter in _ATS_ADAPTERS:
+        return label.lower().startswith(f"{adapter} (")
+    return False
+
+
+def get_source_stats(sources: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], int]:
+    """Per-source last run and active catalog jobs, plus the jobs from target company boards."""
+    from src.config_store import PLATFORM_SOURCES_USER_ID
+    from src.db import connect
+
+    with connect() as conn:
+        runs = {
+            r["id"]: dict(r)
+            for r in conn.execute(
+                "SELECT id, last_run_at, last_status, last_error FROM source_registry WHERE user_id = ?",
+                (PLATFORM_SOURCES_USER_ID,),
+            ).fetchall()
+        }
+        by_label = {
+            r["source"]: r["n"]
+            for r in conn.execute(
+                "SELECT source, COUNT(*) AS n FROM catalog_jobs WHERE status = 'active' GROUP BY source"
+            ).fetchall()
+        }
+    stats = {}
+    for s in sources:
+        run = runs.get(s.get("id"), {})
+        stats[s["id"]] = {
+            "last_run_at": run.get("last_run_at") or "",
+            "last_status": run.get("last_status") or "",
+            "last_error": run.get("last_error") or "",
+            "active_jobs": sum(n for label, n in by_label.items() if _source_owns_label(s, label)),
+        }
+    target_jobs = sum(n for label, n in by_label.items() if label.startswith("Target:"))
+    return stats, target_jobs
