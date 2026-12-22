@@ -14,3 +14,9 @@ config/*.imported
 # Generated pipeline output
 jobs_results.xlsx
 *.xlsx
+
+# Demo recordings are large generated videos; keep only the scripts that make them
+demo/out/
+
+# lite/ ships its own copy of the board directory (the bare "data/" rule above would hide it)
+!lite/data/
