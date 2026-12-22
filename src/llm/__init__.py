@@ -9,7 +9,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 from pydantic import BaseModel
 
-from src.llm.factory import get_provider
+from src.llm.factory import get_pinned_model, get_provider
 from src.settings import PROMPTS_DIR, get_config
 
 _env = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)), autoescape=False)
@@ -72,7 +72,8 @@ def chat(
     cfg = get_config()
     if temperature is not None:
         options = {**(options or {}), "temperature": float(temperature)}
-    model = model or cfg["default_model"]
+    pin = get_pinned_model()
+    model = pin[1] if pin else (model or cfg["default_model"])
     messages: list[dict[str, str]] = []
     if system:
         messages.append({"role": "system", "content": system})

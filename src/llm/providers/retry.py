@@ -7,6 +7,8 @@ from typing import Any
 
 import requests
 
+from src.llm.errors import LLMQuotaError
+
 MAX_ATTEMPTS = 6
 # Longest single wait we accept. A larger Retry-After means a daily quota is
 # exhausted; fail fast so the caller can record the error instead of hanging.
@@ -18,6 +20,13 @@ def _retry_after_seconds(resp: requests.Response, *, default: float) -> float:
         return float(resp.headers["retry-after"]) + 1.0
     except (KeyError, ValueError):
         return default
+
+
+def _raise_for_status(resp: requests.Response) -> None:
+    """``raise_for_status``, but a 429 is reported as the quota condition it is."""
+    if resp.status_code == 429:
+        raise LLMQuotaError(f"429 Too Many Requests: {resp.text[:200]}", response=resp)
+    resp.raise_for_status()
 
 
 def post_with_retry(
@@ -40,9 +49,9 @@ def post_with_retry(
             resp.raise_for_status()
             return resp
         if attempt == MAX_ATTEMPTS:
-            resp.raise_for_status()
+            _raise_for_status(resp)
         wait = _retry_after_seconds(resp, default=min(2.0**attempt, MAX_BACKOFF_SECONDS))
         if wait > MAX_BACKOFF_SECONDS:
-            resp.raise_for_status()
+            _raise_for_status(resp)
         time.sleep(wait)
     raise AssertionError("unreachable")

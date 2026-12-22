@@ -16,7 +16,7 @@ class MatchWorkerTenantTests(unittest.TestCase):
 
     def test_workers_see_the_callers_tenant(self):
         seen: list[int | None] = []
-        jobs = [{"id": i, "title": f"job {i}", "description_full": "x" * 400} for i in range(4)]
+        jobs = [{"id": i, "title": f"job {i}", "description_full": "x" * 600} for i in range(4)]  # above the 500-char minimum
         cfg = {"pipeline": {"match_workers": 2}, "matching": {"vector_prefilter_enabled": False}}
 
         def fake_match_job(job_id, **_):
