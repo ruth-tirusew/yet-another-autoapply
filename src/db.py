@@ -9,7 +9,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from src import settings
 from src.crawler.filters import normalize_url
@@ -317,6 +317,29 @@ def _migrate_multi_user(conn) -> None:
         )
     else:
         _add_column_if_missing(conn, "pipeline_runs", "user_id", "user_id INTEGER NOT NULL DEFAULT 1")
+
+    if not _table_exists(conn, "match_runs"):
+        conn.execute(
+            """
+            CREATE TABLE match_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL DEFAULT 1,
+                job_id INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                score REAL,
+                recommendation TEXT,
+                queued INTEGER NOT NULL DEFAULT 0,
+                summary TEXT,
+                details_json TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (batch_id, provider, model, job_id)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_match_runs_job ON match_runs(job_id)")
 
     if not _table_exists(conn, "password_reset_tokens"):
         conn.execute(
@@ -1043,30 +1066,62 @@ def mark_stale(days: int = 30, user_id: int | None = None) -> int:
 
 
 def get_jobs(
-    status: str | None = None,
+    status: str | Sequence[str] | None = None,
     limit: int = 200,
     order_by: str = "COALESCE(uj.match_score, -1) DESC, cj.last_seen DESC",
     user_id: int | None = None,
     min_score: float | None = None,
+    offset: int = 0,
+    exclude_statuses: Sequence[str] = (),
 ) -> list[dict]:
     from src.catalog_db import JOB_JOIN_FROM, JOB_JOIN_SELECT
 
-    uid = _uid(user_id)
-    where = "uj.user_id = ?"
-    params: list[Any] = [uid]
-    if status:
-        where += " AND uj.status = ?"
-        params.append(status)
-    if min_score is not None:
-        where += " AND COALESCE(uj.match_score, 0) >= ?"
-        params.append(min_score)
-    params.append(limit)
+    where, params = _jobs_filter(_uid(user_id), status, min_score, exclude_statuses)
+    params += [limit, offset]
     with connect() as conn:
         rows = conn.execute(
-            f"{JOB_JOIN_SELECT} {JOB_JOIN_FROM} WHERE {where} ORDER BY {order_by} LIMIT ?",
+            f"{JOB_JOIN_SELECT} {JOB_JOIN_FROM} WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
             params,
         ).fetchall()
     return [_job_row_to_dict(r) for r in rows]
+
+
+# Finished-with jobs the Jobs page hides unless asked for; everything else
+# (including statuses added later) stays visible by default.
+ARCHIVED_JOB_STATUSES = ("rejected", "skipped", "stale")
+
+
+def _jobs_filter(
+    uid: int,
+    status: str | Sequence[str] | None,
+    min_score: float | None,
+    exclude_statuses: Sequence[str] = (),
+) -> tuple[str, list[Any]]:
+    where = "uj.user_id = ?"
+    params: list[Any] = [uid]
+    if status:
+        wanted = [status] if isinstance(status, str) else list(status)
+        where += f" AND uj.status IN ({','.join('?' * len(wanted))})"
+        params.extend(wanted)
+    if exclude_statuses:
+        where += f" AND uj.status NOT IN ({','.join('?' * len(exclude_statuses))})"
+        params.extend(exclude_statuses)
+    if min_score is not None:
+        where += " AND COALESCE(uj.match_score, 0) >= ?"
+        params.append(min_score)
+    return where, params
+
+
+def count_jobs(
+    status: str | Sequence[str] | None = None,
+    user_id: int | None = None,
+    min_score: float | None = None,
+    exclude_statuses: Sequence[str] = (),
+) -> int:
+    """Rows ``get_jobs`` would return with no limit, for pagination."""
+    where, params = _jobs_filter(_uid(user_id), status, min_score, exclude_statuses)
+    with connect() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM user_jobs uj WHERE {where}", params).fetchone()[0]
 
 
 def get_jobs_by_status(
@@ -1105,7 +1160,12 @@ def get_jobs_by_status(
             f"""
             {JOB_JOIN_SELECT} {JOB_JOIN_FROM}
             WHERE uj.user_id = ? AND uj.status IN ({placeholders}){extra}
-            ORDER BY COALESCE(uj.match_score, uj.vector_score, -1) DESC, uj.id DESC
+            ORDER BY EXISTS (
+                SELECT 1 FROM target_companies tc
+                WHERE tc.user_id = uj.user_id AND tc.enabled = 1
+                  AND tc.ats_type = cj.ats_type AND tc.company_slug = cj.company_slug
+              ) DESC,
+              COALESCE(uj.match_score, uj.vector_score, -1) DESC, uj.id DESC
             LIMIT ?
             """,
             params,
@@ -1176,6 +1236,40 @@ def set_job_status(
             {"from": old.get("status"), "to": status},
             user_id=user_id,
         )
+
+
+def reset_jobs_for_rescore(
+    user_id: int | None = None, *, include_queued: bool = False, dry_run: bool = False
+) -> int:
+    """Send already-scored jobs back to ``new`` so the next match run re-scores them.
+
+    Used after the CV changes: scores are only meaningful for the profile
+    that produced them. Jobs the user acted on (approved, applied, awaiting
+    verification) are never touched, and neither are postings no longer open.
+    """
+    uid = _uid(user_id)
+    statuses = ["scored", "queued"] if include_queued else ["scored"]
+    marks = ",".join("?" * len(statuses))
+    where = f"""
+        FROM user_jobs uj JOIN catalog_jobs cj ON cj.id = uj.catalog_job_id
+        WHERE uj.user_id = ? AND uj.status IN ({marks}) AND cj.status = 'active'
+    """
+    with connect() as conn:
+        ids = [r["id"] for r in conn.execute(f"SELECT uj.id {where}", (uid, *statuses)).fetchall()]
+        if dry_run or not ids:
+            return len(ids)
+        id_marks = ",".join("?" * len(ids))
+        conn.execute(
+            f"""UPDATE user_jobs SET status='new', match_score=NULL, match_summary=NULL,
+                match_details=NULL, classified_by=NULL, match_attempts=0
+                WHERE id IN ({id_marks})""",
+            ids,
+        )
+    for job_id in ids:
+        log_application_event(
+            job_id, "status_change", {"to": "new", "reason": "re-score after CV change"}, user_id=uid
+        )
+    return len(ids)
 
 
 def count_catalog_jobs_pending_enrichment() -> int:
@@ -1432,6 +1526,96 @@ def save_pipeline_run(
                 finished_at,
             ),
         )
+
+
+def save_match_run(
+    batch_id: str,
+    job_id: int,
+    provider: str,
+    model: str,
+    *,
+    score: float | None = None,
+    recommendation: str | None = None,
+    queued: bool = False,
+    summary: str | None = None,
+    details: dict[str, Any] | None = None,
+    error: str | None = None,
+    user_id: int | None = None,
+) -> None:
+    """Store one model's verdict on one job without touching the job itself."""
+    uid = _uid(user_id)
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO match_runs (batch_id, user_id, job_id, provider, model, score,
+                                    recommendation, queued, summary, details_json, error, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(batch_id, provider, model, job_id) DO UPDATE SET
+                score=excluded.score,
+                recommendation=excluded.recommendation,
+                queued=excluded.queued,
+                summary=excluded.summary,
+                details_json=excluded.details_json,
+                error=excluded.error,
+                created_at=excluded.created_at
+            """,
+            (
+                batch_id,
+                uid,
+                job_id,
+                provider,
+                model,
+                score,
+                recommendation,
+                int(queued),
+                summary,
+                json.dumps(details) if details is not None else None,
+                error,
+                datetime.utcnow().isoformat(),
+            ),
+        )
+
+
+def compared_job_ids(user_id: int | None = None) -> set[int]:
+    """Jobs that already have at least one stored model verdict."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT job_id FROM match_runs WHERE user_id=?", (_uid(user_id),)
+        ).fetchall()
+    return {row["job_id"] for row in rows}
+
+
+def get_match_runs_for_model(
+    provider: str, model: str, *, queued_only: bool = False, user_id: int | None = None
+) -> list[dict]:
+    """A model's stored verdicts, newest first."""
+    sql = "SELECT * FROM match_runs WHERE user_id=? AND provider=? AND model=? AND error IS NULL"
+    if queued_only:
+        sql += " AND queued=1"
+    with connect() as conn:
+        rows = conn.execute(sql + " ORDER BY created_at DESC", (_uid(user_id), provider, model)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_match_runs(job_ids: list[int], user_id: int | None = None) -> dict[int, list[dict]]:
+    """Every stored model verdict for the given jobs, newest batch first."""
+    if not job_ids:
+        return {}
+    uid = _uid(user_id)
+    marks = ",".join("?" for _ in job_ids)
+    with connect() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT * FROM match_runs
+            WHERE user_id=? AND job_id IN ({marks})
+            ORDER BY created_at DESC, provider, model
+            """,
+            (uid, *job_ids),
+        ).fetchall()
+    out: dict[int, list[dict]] = {}
+    for row in rows:
+        out.setdefault(row["job_id"], []).append(dict(row))
+    return out
 
 
 def get_last_pipeline_run(user_id: int | None = None) -> dict | None:
