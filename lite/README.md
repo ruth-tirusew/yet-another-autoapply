@@ -41,7 +41,7 @@ carries no descriptions to embed). It is single-user.
    python scripts/manage.py pin greenhouse stripe      # optional: boards crawled on every run
    ```
 4. **Deploy.** In Vercel, import the repo and set **Root Directory** to `lite`, add the same environment
-   variables, and deploy. `vercel.json` rewrites every path to `api/index.py` and registers the daily cron.
+   variables, and deploy. `vercel.json` routes every path to `api/index.py` and registers the daily cron.
 5. **Upload your CV and country** (re-run after changing your CV):
    ```bash
    curl -X PUT https://YOUR-APP.vercel.app/api/profile \
