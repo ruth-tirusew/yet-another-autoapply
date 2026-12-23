@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query  # noqa: E402
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request  # noqa: E402
 from fastapi.responses import HTMLResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
@@ -148,6 +148,19 @@ def get_stats() -> dict:
         return stats(conn)
     finally:
         conn.close()
+
+
+@app.get("/api/_debug/path")
+def debug_path(request: Request) -> dict:
+    """Temporary: show the path FastAPI received, to diagnose Vercel routing. Remove once routing works."""
+    scope = request.scope
+    return {
+        "path": scope.get("path"),
+        "raw_path": (scope.get("raw_path") or b"").decode(),
+        "root_path": scope.get("root_path"),
+        "query": scope.get("query_string", b"").decode(),
+        "vercel_headers": {k: v for k, v in request.headers.items() if k.startswith(("x-vercel", "x-matched"))},
+    }
 
 
 _PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
