@@ -9,6 +9,7 @@ from src.crawler.adapters.base import BaseAdapter
 from src.crawler.adapters.greenhouse import GreenhouseAdapter
 from src.crawler.adapters.lever import LeverAdapter
 from src.crawler.adapters.smartrecruiters import SmartRecruitersAdapter
+from src.crawler.adapters.teamtailor import TeamtailorAdapter
 from src.crawler.adapters.workable import WorkableAdapter
 from src.catalog_db import expire_missing_catalog_jobs
 from src.db import connect
@@ -20,6 +21,7 @@ _ATS_ADAPTERS: dict[str, type[BaseAdapter]] = {
     "ashby": AshbyAdapter,
     "workable": WorkableAdapter,
     "smartrecruiters": SmartRecruitersAdapter,
+    "teamtailor": TeamtailorAdapter,
 }
 
 

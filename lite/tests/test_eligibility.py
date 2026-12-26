@@ -55,3 +55,13 @@ def test_keyword_relevance_uses_primary_groups_and_excludes():
     assert is_relevant("Python Developer")
     assert not is_relevant("Marketing Manager")
     assert not is_relevant("Backend Engineer (volunteer)")
+
+
+def test_ashby_hybrid_role_keeps_its_place_even_when_flagged_remote():
+    from jobcrawl.adapters.ashby import _location
+
+    hybrid = {"location": "Toronto", "isRemote": True, "workplaceType": "Hybrid",
+              "address": {"postalAddress": {"addressCountry": "Canada"}}}
+    assert _location(hybrid)[0] == "Toronto, Canada"
+    assert _location({**hybrid, "workplaceType": "Remote"})[0] == "Remote - Toronto, Canada"
+    assert _location({"location": "", "isRemote": True, "workplaceType": "Remote"})[0] == "Remote"

@@ -756,12 +756,45 @@ def seen_after_clause(seen_after: str | None, column: str = "first_seen") -> tup
     return f" AND ({column} IS NULL OR {column} >= ?)", [seen_after]
 
 
+# Postings touched by one crawl get their last_seen over minutes to a couple of hours;
+# a longer silence means the next timestamp belongs to an earlier crawl.
+CRAWL_GAP = timedelta(minutes=30)
+
+
+def last_crawl_started_at() -> str | None:
+    """Earliest ``last_seen`` of the most recent crawl, or ``None`` if the catalog is empty.
+
+    Walks back from the newest ``last_seen`` until a gap longer than ``CRAWL_GAP``
+    separates it from an earlier sighting, so single postings touched outside a
+    crawl don't stretch the window.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT last_seen FROM catalog_jobs WHERE last_seen IS NOT NULL ORDER BY last_seen DESC"
+        ).fetchall()
+    if not rows:
+        return None
+    start = rows[0]["last_seen"]
+    for row in rows[1:]:
+        if datetime.fromisoformat(start) - datetime.fromisoformat(row["last_seen"]) > CRAWL_GAP:
+            break
+        start = row["last_seen"]
+    return start
+
+
 def sync_catalog_to_user(
-    user_id: int | None = None, limit: int = 500, *, seen_after: str | None = None
+    user_id: int | None = None,
+    limit: int = 500,
+    *,
+    seen_after: str | None = None,
+    last_seen_since: str | None = None,
 ) -> int:
     uid = resolve_user_id(user_id)
     now = datetime.utcnow().isoformat()
     age_sql, age_params = seen_after_clause(seen_after, "cj.first_seen")
+    if last_seen_since:
+        age_sql += " AND cj.last_seen >= ?"
+        age_params.append(last_seen_since)
     with connect() as conn:
         rows = conn.execute(
             f"""

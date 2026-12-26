@@ -98,7 +98,7 @@ def _pick_batch(
 class BoardDirectoryAdapter(BaseAdapter):
     def fetch(self) -> list[dict]:
         batch_size = int(self.config.get("batch_size", 800))
-        workers = int(self.config.get("workers", 12))
+        workers = int(self.config.get("workers", 8))
         dead_retry_days = int(self.config.get("dead_retry_days", 30))
         persist_state = bool(self.config.get("persist", True))
         label = self.config.get("source_label", self.name)

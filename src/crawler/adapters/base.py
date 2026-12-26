@@ -12,7 +12,7 @@ ROOT_CONFIG_KEYS = {
     "search_term", "is_remote", "results_wanted", "site_type", "companies",
     "field_map", "skip_first", "filter_relevant", "is_list_root",
     "base_url", "remote_only", "exclude_recruiters", "max_chunks", "max_jobs",
-    "chunk_rotation", "skip_existing",
+    "chunk_rotation", "skip_existing", "countries",
 }
 
 

@@ -630,9 +630,14 @@ _GENERIC_LOCATION_WORDS = frozenset(
     "global globally international everywhere the in of to any all and or only fully first friendly "
     "flexible distributed virtual online telecommute telework wfh location locations office offices "
     "eligible worldwide-remote full time part contract contractor freelance permanent a an is are "
-    "candidates candidate africa african east sub saharan".split()
+    "candidates candidate based africa african east eastern pan wide sub saharan remoto remota teletrabajo".split()
 )
 _PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff]")
+# A location naming only an Africa-wide region that includes Ethiopia ("Africa", "East Africa",
+# "Sub-Saharan Africa"); West/North/Southern Africa do not include it and stay restricted.
+_AFRICA_WIDE_RE = re.compile(
+    r"^(?:pan[- ])?(?:(?:east(?:ern)?|sub[- ]saharan)\s+)?africa(?:n)?(?:[- ]wide|\s+region)?$", re.IGNORECASE
+)
 
 
 def _names_an_unresolved_place(location: str) -> bool:
@@ -689,6 +694,9 @@ def _parse_job_location(location: str = "", description: str = "") -> ParsedLoca
             allowed.add(qualifier_code)
 
     allowed |= _anywhere_in_codes(loc)
+
+    if not allowed and _AFRICA_WIDE_RE.match(loc.strip()):
+        return ParsedLocation(is_worldwide=True, allowed_country_codes=None)
 
     if _has_worldwide_marker(loc) and not allowed:
         return ParsedLocation(is_worldwide=True, allowed_country_codes=None)

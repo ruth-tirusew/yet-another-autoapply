@@ -39,3 +39,23 @@ def test_nothing_but_generic_words_is_worldwide(location):
 def test_a_restricted_remote_role_names_no_countries_the_candidate_could_match():
     parsed = parse_job_location("Remote - Tallinn, Tartu", "")
     assert parsed.allowed_country_codes == frozenset()
+
+
+@pytest.mark.parametrize("location", ["Africa", "East Africa", "Eastern Africa", "Sub-Saharan Africa", "Pan-Africa", "Africa-wide"])
+def test_africa_wide_regions_that_include_ethiopia_are_open(location):
+    assert parse_job_location(location, "").is_worldwide
+
+
+@pytest.mark.parametrize("location", ["West Africa", "North Africa", "Southern Africa", "Rwanda | Africa", "South Africa"])
+def test_africa_regions_that_exclude_ethiopia_stay_restricted(location):
+    assert not parse_job_location(location, "").is_worldwide
+
+
+@pytest.mark.parametrize("location", ["Home based - Worldwide", "Home Based - Worldwide", "Worldwide (home based)", "Anywhere (home-based)"])
+def test_home_based_worldwide_is_open(location):
+    assert parse_job_location(location, "").is_worldwide
+
+
+@pytest.mark.parametrize("location", ["Remote (Europe-based candidates only)", "Home based - Americas", "Home based"])
+def test_based_does_not_open_a_regional_or_unspecified_location(location):
+    assert not parse_job_location(location, "").is_worldwide

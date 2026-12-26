@@ -31,7 +31,12 @@ def main():
 
     sub.add_parser("crawl", help="Crawl all enabled sources")
     sub.add_parser("enrich", help="Fetch full job descriptions (catalog)")
-    sub.add_parser("sync", help="Sync catalog jobs to your queue")
+    p_sync = sub.add_parser("sync", help="Sync catalog jobs to your queue")
+    p_sync.add_argument(
+        "--since",
+        default="last-crawl",
+        help="Only sync postings seen at or after this: 'last-crawl' (default), 'all', or an ISO date",
+    )
     sub.add_parser("prefilter", help="Vector pre-filter before LLM match")
 
     emb = sub.add_parser("embeddings", help="Embedding management")
@@ -227,7 +232,7 @@ def main():
     elif args.command == "sync":
         from src.catalog_sync import sync_user_jobs
 
-        sync_user_jobs()
+        sync_user_jobs(since=args.since)
 
     elif args.command == "prefilter":
         from src.prefilter import prefilter_all

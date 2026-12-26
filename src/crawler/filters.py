@@ -137,8 +137,12 @@ def normalize_job(
     source_id: str = "",
     source_tier: str = "aggregator",
     company_slug: str = "",
+    keep_restricted: bool = False,
 ) -> dict | None:
     """Build the normalized job dict every adapter returns.
+
+    ``keep_restricted`` skips the worldwide-only ingest check, for a board
+    that already decided the role is open to a country we recruit from.
 
     ``source_tier`` distinguishes a posting fetched directly from a
     company's own ATS API ("native": Greenhouse, Lever, Ashby, Workable,
@@ -153,7 +157,7 @@ def normalize_job(
     """
     if not url or not title:
         return None
-    if not should_ingest_job(location, description):
+    if not keep_restricted and not should_ingest_job(location, description):
         return None
     posted = normalize_posted_date(date_posted)
     # Only a company's own board reports when the company posted the job. A

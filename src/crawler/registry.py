@@ -15,6 +15,7 @@ from src.crawler.adapters.lever import LeverAdapter
 from src.crawler.adapters.rss import RssAdapter
 from src.crawler.adapters.smartrecruiters import SmartRecruitersAdapter
 from src.crawler.adapters.target_companies import TargetCompaniesAdapter
+from src.crawler.adapters.teamtailor import TeamtailorAdapter
 from src.crawler.adapters.workable import WorkableAdapter
 
 ADAPTERS: dict[str, type[BaseAdapter]] = {
@@ -23,6 +24,7 @@ ADAPTERS: dict[str, type[BaseAdapter]] = {
     "ashby": AshbyAdapter,
     "workable": WorkableAdapter,
     "smartrecruiters": SmartRecruitersAdapter,
+    "teamtailor": TeamtailorAdapter,
     "rss": RssAdapter,
     "json_api": JsonApiAdapter,
     "legacy": LegacyAdapter,

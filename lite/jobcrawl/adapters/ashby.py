@@ -15,10 +15,8 @@ def _location(item: dict) -> tuple[str, bool]:
     ``isRemote``/``workplaceType`` say how the role is worked, not who may
     apply: a remote role in Bangalore is still tied to India. Remote with no
     place (or a worldwide one) stays "Remote"; remote with a place becomes
-    "Remote - <place>" and is reported as restricted. Returns
-    ``(location, open_to_anyone)``; the place is judged on its own because the
-    parser reads a "Remote - " prefix as worldwide when it cannot resolve the
-    place that follows.
+    "Remote - <place>", so the eligibility check can judge the place.
+    Returns ``(location, open_to_anyone)``.
     """
     parts = [item.get("location") or ""]
     for extra in item.get("secondaryLocations") or []:
@@ -27,13 +25,16 @@ def _location(item: dict) -> tuple[str, bool]:
     country = ((item.get("address") or {}).get("postalAddress") or {}).get("addressCountry") or ""
     if country and country.lower() not in place.lower():
         place = f"{place}, {country}" if place else country
-    remote = bool(item.get("isRemote")) or str(item.get("workplaceType") or "").lower() == "remote"
+    # Ashby sets isRemote on hybrid roles too, so workplaceType decides when it is present.
+    workplace = str(item.get("workplaceType") or "").lower()
+    remote = workplace == "remote" if workplace else bool(item.get("isRemote"))
     if not remote:
         loc = place or "Remote"
         return loc, location_allowed(loc)
-    if not place or location_allowed(place):
+    if not place:
         return "Remote", True
-    return f"Remote - {place}", False
+    loc = f"Remote - {place}"
+    return loc, location_allowed(loc)
 
 
 class AshbyAdapter(BaseAdapter):

@@ -90,9 +90,11 @@ class LocationParsingTests(unittest.TestCase):
     def test_ambiguous_state_abbreviation_is_not_misread_as_a_country(self):
         """"Chicago, IL or Remote" must not resolve IL to Israel — full
         state names are safe to trust, bare two-letter ones next to a city
-        are not."""
+        are not. A remote option beside a city is a restriction (it names no
+        country the candidate could match), never Israel."""
         parsed = parse_job_location("Chicago, IL or Remote")
-        self.assertIsNone(parsed.allowed_country_codes)
+        self.assertNotIn("IL", parsed.allowed_country_codes)
+        self.assertFalse(parsed.is_worldwide)
 
     def test_worldwide_remote_still_passes(self):
         for loc in ("Worldwide Remote", "Remote - Worldwide", "Anywhere"):
@@ -192,7 +194,8 @@ class LocationParsingTests(unittest.TestCase):
     def test_multi_office_listing_with_us_state_tail_not_misread(self):
         loc = "San Francisco, CA; Remote"
         parsed = parse_job_location(loc)
-        self.assertTrue(parsed.is_worldwide)
+        self.assertFalse(parsed.is_worldwide)
+        self.assertNotIn("IN", parsed.allowed_country_codes or ())
 
 
     def test_bare_office_city_is_not_worldwide(self):
@@ -322,12 +325,13 @@ class UsOnlySignalTests(unittest.TestCase):
                 self.assertFalse(self._eligible("Remote", text))
 
 
-    def test_a_city_plus_remote_listing_stays_open_without_a_us_signal(self):
-        """"Remote | Seattle, WA" offers a Remote option; it is the hiring form that gives
-        a US-only role away (below), not the city, so the listing alone is not restricted."""
+    def test_a_city_plus_remote_listing_is_restricted(self):
+        """"Remote | Seattle, WA" names a place beside Remote, which the parser cannot turn
+        into a country the candidate matches, so it is treated as restricted (like
+        "São Paulo, Remote" in test_location_remote_plus_place)."""
         for loc in ("Remote | Seattle, WA", "Chicago, IL or Remote", "San Francisco, CA; Remote"):
             with self.subTest(location=loc):
-                self.assertTrue(self._eligible(loc))
+                self.assertFalse(self._eligible(loc))
 
     def test_h1b_and_opt_sponsorship_questions_signal_a_us_role(self):
         question = "Will you now or in the future require sponsorship for employment visa status (e.g. OPT, H-1B visa status)?"

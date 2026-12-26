@@ -5,11 +5,11 @@ from __future__ import annotations
 import time
 
 from src.crawler.adapters.base import BaseAdapter
-from src.crawler.filters import is_relevant, is_worldwide, normalize_job
+from src.crawler.filters import is_relevant, is_worldwide, normalize_job, parse_job_location
 from src.crawler.http import FULL_DESCRIPTION_CHARS, clean, get
 
 
-def _location(item: dict) -> tuple[str, bool]:
+def _location(item: dict, countries: frozenset[str] = frozenset()) -> tuple[str, bool]:
     """Where the role is, with remote-ness kept separate from the place.
 
     ``isRemote``/``workplaceType`` say how the role is worked, not who may
@@ -18,7 +18,9 @@ def _location(item: dict) -> tuple[str, bool]:
     "Remote - <place>" and is reported as restricted. Returns
     ``(location, open_to_anyone)``; the place is judged on its own because the
     parser reads a "Remote - " prefix as worldwide when it cannot resolve the
-    place that follows.
+    place that follows. A role whose places include one of ``countries`` (ISO
+    codes) is kept too; the location text stays, so matching still judges each
+    candidate against it.
     """
     parts = [item.get("location") or ""]
     for extra in item.get("secondaryLocations") or []:
@@ -33,7 +35,9 @@ def _location(item: dict) -> tuple[str, bool]:
         return loc, is_worldwide(loc)
     if not place or is_worldwide(place):
         return "Remote", True
-    return f"Remote - {place}", False
+    loc = f"Remote - {place}"
+    allowed = parse_job_location(loc, "").allowed_country_codes or frozenset()
+    return loc, bool(countries & allowed)
 
 
 class AshbyAdapter(BaseAdapter):
@@ -47,9 +51,10 @@ class AshbyAdapter(BaseAdapter):
         # pre-filter listing rather than just the jobs kept for matching.
         self.company_urls: dict[str, set[str]] = {}
         jobs: list[dict] = []
+        countries = frozenset(c.upper() for c in self.config.get("countries", []))
         multi = len(companies) > 1
         for slug, display in companies:
-            jobs.extend(self._fetch_company(slug, display, quiet=multi))
+            jobs.extend(self._fetch_company(slug, display, countries, quiet=multi))
         if multi:
             print(f"  Ashby (all): {len(jobs)}")
         return jobs
@@ -71,7 +76,9 @@ class AshbyAdapter(BaseAdapter):
             entries.append((slug, display))
         return entries
 
-    def _fetch_company(self, slug: str, display: str, *, quiet: bool = False) -> list[dict]:
+    def _fetch_company(
+        self, slug: str, display: str, countries: frozenset[str], *, quiet: bool = False
+    ) -> list[dict]:
         jobs: list[dict] = []
         try:
             r = get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
@@ -87,7 +94,7 @@ class AshbyAdapter(BaseAdapter):
                     self.company_urls.setdefault(slug, set()).add(url)
                 if not is_relevant(title):
                     continue
-                loc, open_to_anyone = _location(item)
+                loc, open_to_anyone = _location(item, countries)
                 if not open_to_anyone:
                     continue
                 job = normalize_job(
@@ -101,6 +108,7 @@ class AshbyAdapter(BaseAdapter):
                     source_id=str(item.get("id", "")),
                     source_tier="native",
                     company_slug=slug,
+                    keep_restricted=bool(countries),
                 )
                 if job:
                     jobs.append(job)
